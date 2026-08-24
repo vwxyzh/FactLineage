@@ -82,27 +82,39 @@ az acr build `
 Assert-AzureCliSucceeded 'Container build'
 
 $containerImage = "$($config.containerRegistryName).azurecr.io/$imageName"
-az deployment group create `
-    --name 'factlineage-application' `
-    --resource-group $config.resourceGroup `
-    --template-file (Join-Path $PSScriptRoot 'app.bicep') `
-    --parameters `
-        location=$($config.location) `
-        managedIdentityName=$($config.managedIdentityName) `
-        containerRegistryName=$($config.containerRegistryName) `
-        containerAppsEnvironmentName=$($config.containerAppsEnvironmentName) `
-        containerAppName=$($config.containerAppName) `
-        postgresServerName=$($config.postgresServerName) `
-        postgresDatabaseName=$($config.postgresDatabaseName) `
-        searchServiceName=$($config.searchServiceName) `
-        searchIndexName=$($config.searchIndexName) `
-        searchSemanticConfigurationName=$($config.searchSemanticConfigurationName) `
-        openAiAccountName=$($config.openAiAccountName) `
-        embeddingDeploymentName=$($config.embeddingDeploymentName) `
-        embeddingDimensions=$($config.embeddingDimensions) `
-        apiAudience=$($config.apiAudience) `
-        containerImage=$containerImage `
-    --only-show-errors
-Assert-AzureCliSucceeded 'Application deployment'
+$applicationParametersFile = [IO.Path]::GetTempFileName()
+try {
+    @{
+        globalAdministratorActorIds = @{
+            value = @($config.globalAdministratorActorIds)
+        }
+    } | ConvertTo-Json -Depth 4 | Set-Content -Path $applicationParametersFile
+
+    az deployment group create `
+        --name 'factlineage-application' `
+        --resource-group $config.resourceGroup `
+        --template-file (Join-Path $PSScriptRoot 'app.bicep') `
+        --parameters $applicationParametersFile `
+            location=$($config.location) `
+            managedIdentityName=$($config.managedIdentityName) `
+            containerRegistryName=$($config.containerRegistryName) `
+            containerAppsEnvironmentName=$($config.containerAppsEnvironmentName) `
+            containerAppName=$($config.containerAppName) `
+            postgresServerName=$($config.postgresServerName) `
+            postgresDatabaseName=$($config.postgresDatabaseName) `
+            searchServiceName=$($config.searchServiceName) `
+            searchIndexName=$($config.searchIndexName) `
+            searchSemanticConfigurationName=$($config.searchSemanticConfigurationName) `
+            openAiAccountName=$($config.openAiAccountName) `
+            embeddingDeploymentName=$($config.embeddingDeploymentName) `
+            embeddingDimensions=$($config.embeddingDimensions) `
+            apiAudience=$($config.apiAudience) `
+            containerImage=$containerImage `
+        --only-show-errors
+    Assert-AzureCliSucceeded 'Application deployment'
+}
+finally {
+    Remove-Item $applicationParametersFile -ErrorAction SilentlyContinue
+}
 
 Set-Location $repositoryRoot

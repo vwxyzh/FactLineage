@@ -49,7 +49,7 @@ A memory should answer one coherent question. Do not use one memory as a project
 
 Memory history is append-only. A revision creates a new version instead of overwriting prior evidence. This supports provenance and comparison.
 
-The standalone CLI exposes revision/history commands. Cloud HTTP exposes version append. The current cloud MCP exposes create/report/search/get but does not expose revision. If an MCP agent finds an existing memory that requires revision, it must not silently create a near-duplicate. Report the tooling limitation or use an authorized revision path.
+The standalone CLI exposes revision/history commands. Cloud HTTP and MCP expose immutable version append. The original reporter, a project owner or editor, or a configured global FactLineage administrator may revise a cloud memory.
 
 ### Code reference
 
@@ -159,7 +159,7 @@ Do not report while relevant tests, builds, deployment checks, or runtime probes
 
 ### 6. Search again before writing
 
-Search for the final behavior and likely title. If an existing memory owns the same concept, revise it through an available revision path. If revision is unavailable, stop before creating a duplicate and surface the limitation.
+Search for the final behavior and likely title. If an existing memory owns the same concept, revise it instead of creating a duplicate.
 
 ### 7. Report one atomic memory
 
@@ -273,7 +273,7 @@ Read useful/not-useful counts, reason counts, and `needsReview` for one immutabl
 | Search | SQLite FTS plus local vectors | Azure AI Search hybrid and semantic |
 | Access | Local CLI | Entra-protected HTTP and MCP |
 | Typical user | One developer/agent environment | Shared agent/team memory |
-| Revision support | CLI revise/history | HTTP version append; MCP revision not currently exposed |
+| Revision support | CLI revise/history | HTTP and MCP immutable version append |
 
 The semantic contract should remain consistent across both modes even when infrastructure differs.
 

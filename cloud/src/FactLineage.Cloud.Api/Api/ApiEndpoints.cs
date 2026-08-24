@@ -9,8 +9,8 @@ public static class ApiEndpoints
     public static IEndpointRouteBuilder MapFactLineageApi(this IEndpointRouteBuilder endpoints)
     {
         var api = endpoints.MapGroup("/v1").RequireAuthorization();
-        api.MapPost("/projects", async (CreateProjectRequest request, MemoryApplication application, CancellationToken cancellationToken) =>
-            Results.Created($"/v1/projects/{request.Name}", await application.CreateProjectAsync(request, cancellationToken)));
+        api.MapPost("/projects", async (CreateProjectRequest request, ClaimsPrincipal user, MemoryApplication application, CancellationToken cancellationToken) =>
+            Results.Created($"/v1/projects/{request.Name}", await application.CreateProjectAsync(request, ActorIdentity.FromClaims(user), cancellationToken)));
         api.MapGet("/projects", async (MemoryApplication application, CancellationToken cancellationToken) =>
             Results.Ok(await application.ListProjectsAsync(cancellationToken)));
         api.MapPost("/projects/{projectId:guid}/memories", async (Guid projectId, ReportMemoryRequest request, ClaimsPrincipal user, MemoryApplication application, CancellationToken cancellationToken) =>
@@ -22,6 +22,8 @@ public static class ApiEndpoints
             Results.Ok(await application.ReviseAsync(memoryId, request, ActorIdentity.FromClaims(user), cancellationToken)));
         api.MapGet("/memories/{memoryId:guid}", async (Guid memoryId, MemoryApplication application, CancellationToken cancellationToken) =>
             Results.Ok(await application.GetAsync(memoryId, cancellationToken)));
+        api.MapDelete("/memories/{memoryId:guid}", async (Guid memoryId, string? reason, ClaimsPrincipal user, MemoryApplication application, CancellationToken cancellationToken) =>
+            Results.Ok(await application.DeleteAsync(memoryId, ActorIdentity.FromClaims(user), reason, cancellationToken)));
         api.MapPost("/projects/{projectId:guid}/search", async (Guid projectId, SearchMemoriesRequest request, MemoryApplication application, CancellationToken cancellationToken) =>
             Results.Ok(await application.SearchAsync(projectId, request.Query, request.Type, request.Limit, cancellationToken)));
         api.MapPut("/memories/{memoryId:guid}/versions/{version:int}/feedback", async (Guid memoryId, int version, MemoryFeedbackRequest request, ClaimsPrincipal user, MemoryApplication application, CancellationToken cancellationToken) =>

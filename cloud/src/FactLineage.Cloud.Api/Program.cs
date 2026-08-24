@@ -20,6 +20,9 @@ builder.Services
 		options => options.ApiAudience.StartsWith("api://", StringComparison.OrdinalIgnoreCase)
 			&& Guid.TryParse(options.ApiAudience["api://".Length..], out _),
 		"Cloud:ApiAudience must use the format api://<application-client-id>.")
+	.Validate(
+		options => options.Authorization.GlobalAdministratorActorIds.All(actorId => !string.IsNullOrWhiteSpace(actorId)),
+		"Cloud:Authorization:GlobalAdministratorActorIds must not contain empty actor IDs.")
 	.ValidateOnStart();
 builder.Services.AddSingleton<TokenCredential>(services =>
 {
@@ -49,6 +52,7 @@ builder.Services.AddSingleton<IIndexingWorkStore>(services => services.GetRequir
 builder.Services.AddSingleton<IEmbeddingService, AzureOpenAiEmbeddingService>();
 builder.Services.AddSingleton<IMemorySearchIndex, AzureSearchMemoryIndex>();
 builder.Services.AddSingleton<MemoryIndexer>();
+builder.Services.AddSingleton<GlobalAdministratorPolicy>();
 builder.Services.AddSingleton<MemoryApplication>();
 builder.Services.AddHostedService<CloudInitializer>();
 builder.Services.AddHostedService<IndexingBackgroundService>();

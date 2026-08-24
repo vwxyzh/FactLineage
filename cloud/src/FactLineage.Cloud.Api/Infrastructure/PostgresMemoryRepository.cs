@@ -24,14 +24,29 @@ public sealed class PostgresMemoryRepository(NpgsqlDataSource dataSource) : IMem
                 repository_url TEXT NULL,
                 created_at TIMESTAMPTZ NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS project_members (
+                project_id UUID NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+                actor_id TEXT NOT NULL,
+                role TEXT NOT NULL CHECK (role IN ('owner', 'editor', 'reader')),
+                added_by_actor_id TEXT NOT NULL,
+                created_at TIMESTAMPTZ NOT NULL,
+                updated_at TIMESTAMPTZ NOT NULL,
+                PRIMARY KEY (project_id, actor_id)
+            );
             CREATE TABLE IF NOT EXISTS memories (
                 id UUID PRIMARY KEY,
                 project_id UUID NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
                 type TEXT NOT NULL,
                 title TEXT NOT NULL,
                 current_version INTEGER NOT NULL,
-                created_at TIMESTAMPTZ NOT NULL
+                created_at TIMESTAMPTZ NOT NULL,
+                deleted_at TIMESTAMPTZ NULL,
+                deleted_by_actor_id TEXT NULL,
+                deletion_reason TEXT NULL
             );
+            ALTER TABLE memories ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ NULL;
+            ALTER TABLE memories ADD COLUMN IF NOT EXISTS deleted_by_actor_id TEXT NULL;
+            ALTER TABLE memories ADD COLUMN IF NOT EXISTS deletion_reason TEXT NULL;
             CREATE TABLE IF NOT EXISTS memory_versions (
                 id UUID PRIMARY KEY,
                 memory_id UUID NOT NULL REFERENCES memories(id) ON DELETE CASCADE,
@@ -66,29 +81,50 @@ public sealed class PostgresMemoryRepository(NpgsqlDataSource dataSource) : IMem
                 UNIQUE(memory_version_id, actor_id)
             );
             CREATE INDEX IF NOT EXISTS ix_memories_project_type ON memories(project_id, type);
+            CREATE INDEX IF NOT EXISTS ix_project_members_actor ON project_members(actor_id);
             CREATE INDEX IF NOT EXISTS ix_memory_feedback_version_reason ON memory_feedback(memory_version_id, reason);
             CREATE INDEX IF NOT EXISTS ix_memory_versions_pending_indexing
                 ON memory_versions(indexing_next_attempt_at)
                 WHERE indexing_status = 'pending';
+            CREATE INDEX IF NOT EXISTS ix_memory_versions_pending_deletion
+                ON memory_versions(indexing_next_attempt_at)
+                WHERE indexing_status = 'delete_pending';
             """;
         await using var command = dataSource.CreateCommand(sql);
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
-    public async Task<ProjectRecord> CreateProjectAsync(CreateProjectRequest request, CancellationToken cancellationToken)
+    public async Task<ProjectRecord> CreateProjectAsync(CreateProjectRequest request, string actorId, CancellationToken cancellationToken)
     {
         var project = new ProjectRecord(Guid.NewGuid(), request.Name, request.RepositoryUrl, DateTimeOffset.UtcNow);
-        await using var command = dataSource.CreateCommand("""
-            INSERT INTO projects (id, name, repository_url, created_at)
-            VALUES ($1, $2, $3, $4);
-            """);
-        command.Parameters.AddWithValue(project.Id);
-        command.Parameters.AddWithValue(project.Name);
-        command.Parameters.AddWithValue((object?)project.RepositoryUrl ?? DBNull.Value);
-        command.Parameters.AddWithValue(project.CreatedAt);
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
         try
         {
-            await command.ExecuteNonQueryAsync(cancellationToken);
+            await using (var projectCommand = new NpgsqlCommand("""
+                INSERT INTO projects (id, name, repository_url, created_at)
+                VALUES ($1, $2, $3, $4);
+                """, connection, transaction))
+            {
+                projectCommand.Parameters.AddWithValue(project.Id);
+                projectCommand.Parameters.AddWithValue(project.Name);
+                projectCommand.Parameters.AddWithValue((object?)project.RepositoryUrl ?? DBNull.Value);
+                projectCommand.Parameters.AddWithValue(project.CreatedAt);
+                await projectCommand.ExecuteNonQueryAsync(cancellationToken);
+            }
+
+            await using (var memberCommand = new NpgsqlCommand("""
+                INSERT INTO project_members (project_id, actor_id, role, added_by_actor_id, created_at, updated_at)
+                VALUES ($1, $2, 'owner', $2, $3, $3);
+                """, connection, transaction))
+            {
+                memberCommand.Parameters.AddWithValue(project.Id);
+                memberCommand.Parameters.AddWithValue(actorId);
+                memberCommand.Parameters.AddWithValue(project.CreatedAt);
+                await memberCommand.ExecuteNonQueryAsync(cancellationToken);
+            }
+
+            await transaction.CommitAsync(cancellationToken);
         }
         catch (PostgresException exception) when (exception.SqlState == PostgresErrorCodes.UniqueViolation)
         {
@@ -141,7 +177,7 @@ public sealed class PostgresMemoryRepository(NpgsqlDataSource dataSource) : IMem
         return new MemoryRecord(memoryId, projectId, request.Type, request.Title, 1, request.Summary, request.Details, request.CodeReferences, contentText, request.AgentName!, createdAt, actorId);
     }
 
-    public async Task<MemoryRecord> ReviseMemoryAsync(Guid memoryId, ReviseMemoryRequest request, string contentText, string actorId, CancellationToken cancellationToken)
+    public async Task<MemoryRecord> ReviseMemoryAsync(Guid memoryId, ReviseMemoryRequest request, string contentText, string actorId, bool isGlobalAdministrator, CancellationToken cancellationToken)
     {
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
@@ -149,7 +185,14 @@ public sealed class PostgresMemoryRepository(NpgsqlDataSource dataSource) : IMem
         string type;
         string title;
         int version;
-        await using (var read = new NpgsqlCommand("SELECT project_id, type, title, current_version FROM memories WHERE id = $1 FOR UPDATE;", connection, transaction))
+        string? reporterActorId;
+        await using (var read = new NpgsqlCommand("""
+            SELECT m.project_id, m.type, m.title, m.current_version, first_version.actor_id
+            FROM memories m
+            JOIN memory_versions first_version ON first_version.memory_id = m.id AND first_version.version = 1
+            WHERE m.id = $1 AND m.deleted_at IS NULL
+            FOR UPDATE OF m;
+            """, connection, transaction))
         {
             read.Parameters.AddWithValue(memoryId);
             await using var reader = await read.ExecuteReaderAsync(cancellationToken);
@@ -162,6 +205,14 @@ public sealed class PostgresMemoryRepository(NpgsqlDataSource dataSource) : IMem
             type = reader.GetString(1);
             title = reader.GetString(2);
             version = reader.GetInt32(3) + 1;
+            reporterActorId = reader.IsDBNull(4) ? null : reader.GetString(4);
+        }
+
+        var isReporter = string.Equals(reporterActorId, actorId, StringComparison.Ordinal);
+        var canEditProject = await HasProjectRoleAsync(connection, transaction, projectId, actorId, ["owner", "editor"], cancellationToken);
+        if (!isReporter && !canEditProject && !isGlobalAdministrator)
+        {
+            throw new DomainException("MEMORY_REVISE_FORBIDDEN", "Only the original reporter, a project owner or editor, or a global FactLineage administrator can revise this memory.");
         }
 
         var createdAt = DateTimeOffset.UtcNow;
@@ -177,9 +228,71 @@ public sealed class PostgresMemoryRepository(NpgsqlDataSource dataSource) : IMem
         return new MemoryRecord(memoryId, projectId, type, title, version, request.Summary, request.Details, request.CodeReferences, contentText, request.AgentName!, createdAt, actorId);
     }
 
+    public async Task<MemoryDeletionResult> DeleteMemoryAsync(Guid memoryId, string actorId, bool isGlobalAdministrator, string? reason, CancellationToken cancellationToken)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        Guid projectId;
+        int version;
+        string? reporterActorId;
+        await using (var read = new NpgsqlCommand("""
+            SELECT m.project_id, m.current_version, v.actor_id
+            FROM memories m
+            JOIN memory_versions v ON v.memory_id = m.id AND v.version = 1
+            WHERE m.id = $1 AND m.deleted_at IS NULL
+            FOR UPDATE OF m;
+            """, connection, transaction))
+        {
+            read.Parameters.AddWithValue(memoryId);
+            await using var reader = await read.ExecuteReaderAsync(cancellationToken);
+            if (!await reader.ReadAsync(cancellationToken))
+            {
+                throw new DomainException("MEMORY_NOT_FOUND", $"Memory '{memoryId}' was not found.");
+            }
+
+            projectId = reader.GetGuid(0);
+            version = reader.GetInt32(1);
+            reporterActorId = reader.IsDBNull(2) ? null : reader.GetString(2);
+        }
+
+        var isReporter = string.Equals(reporterActorId, actorId, StringComparison.Ordinal);
+        var isProjectOwner = await HasProjectRoleAsync(connection, transaction, projectId, actorId, ["owner"], cancellationToken);
+        if (!isReporter && !isProjectOwner && !isGlobalAdministrator)
+        {
+            throw new DomainException("MEMORY_DELETE_FORBIDDEN", "Only the original reporter, a project owner, or a global FactLineage administrator can delete this memory.");
+        }
+
+        var deletedAt = DateTimeOffset.UtcNow;
+        await using (var update = new NpgsqlCommand("""
+            UPDATE memories
+            SET deleted_at = $2,
+                deleted_by_actor_id = $3,
+                deletion_reason = $4
+            WHERE id = $1;
+
+            UPDATE memory_versions
+            SET indexing_status = 'delete_pending',
+                indexing_next_attempt_at = $2,
+                indexing_lease_until = NULL,
+                indexing_last_error = NULL
+            WHERE memory_id = $1 AND version = $5;
+            """, connection, transaction))
+        {
+            update.Parameters.AddWithValue(memoryId);
+            update.Parameters.AddWithValue(deletedAt);
+            update.Parameters.AddWithValue(actorId);
+            update.Parameters.AddWithValue((object?)reason ?? DBNull.Value);
+            update.Parameters.AddWithValue(version);
+            await update.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        await transaction.CommitAsync(cancellationToken);
+        return new MemoryDeletionResult(memoryId, deletedAt, actorId, reason, "pending");
+    }
+
     public async Task<MemoryRecord?> GetMemoryAsync(Guid memoryId, CancellationToken cancellationToken)
     {
-        await using var command = dataSource.CreateCommand($"{CurrentMemoryColumns} WHERE m.id = $1;");
+        await using var command = dataSource.CreateCommand($"{CurrentMemoryColumns} WHERE m.id = $1 AND m.deleted_at IS NULL;");
         command.Parameters.AddWithValue(memoryId);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         return await reader.ReadAsync(cancellationToken) ? ReadMemory(reader) : null;
@@ -188,14 +301,14 @@ public sealed class PostgresMemoryRepository(NpgsqlDataSource dataSource) : IMem
     public async Task<IReadOnlyList<MemoryRecord>> GetMemoriesAsync(IReadOnlyList<Guid> memoryIds, CancellationToken cancellationToken)
     {
         if (memoryIds.Count == 0) return [];
-        await using var command = dataSource.CreateCommand($"{CurrentMemoryColumns} WHERE m.id = ANY($1);");
+        await using var command = dataSource.CreateCommand($"{CurrentMemoryColumns} WHERE m.id = ANY($1) AND m.deleted_at IS NULL;");
         command.Parameters.AddWithValue(memoryIds.ToArray());
         return await ReadMemoriesAsync(command, cancellationToken);
     }
 
     public async Task<IReadOnlyList<MemoryRecord>> ListCurrentMemoriesAsync(CancellationToken cancellationToken)
     {
-        await using var command = dataSource.CreateCommand(CurrentMemoryColumns);
+        await using var command = dataSource.CreateCommand($"{CurrentMemoryColumns} WHERE m.deleted_at IS NULL;");
         return await ReadMemoriesAsync(command, cancellationToken);
     }
 
@@ -206,7 +319,8 @@ public sealed class PostgresMemoryRepository(NpgsqlDataSource dataSource) : IMem
                 SELECT v.id
                 FROM memory_versions v
                 JOIN memories m ON m.id = v.memory_id AND m.current_version = v.version
-                WHERE v.indexing_status = 'pending'
+                  WHERE ((v.indexing_status = 'pending' AND m.deleted_at IS NULL)
+                      OR (v.indexing_status = 'delete_pending' AND m.deleted_at IS NOT NULL))
                   AND v.indexing_next_attempt_at <= NOW()
                   AND (v.indexing_lease_until IS NULL OR v.indexing_lease_until <= NOW())
                 ORDER BY v.indexing_next_attempt_at, v.created_at
@@ -222,7 +336,7 @@ public sealed class PostgresMemoryRepository(NpgsqlDataSource dataSource) : IMem
             )
                  SELECT m.id, m.project_id, m.type, m.title, v.version, v.summary,
                      v.details::text, v.code_references::text, v.content_text, v.created_by, v.created_at, v.actor_id,
-                     c.indexing_attempts
+                     c.indexing_attempts, v.indexing_status
                  FROM memories m
                  JOIN memory_versions v ON v.memory_id = m.id AND v.version = m.current_version
             JOIN claimed c ON c.id = v.id
@@ -234,35 +348,66 @@ public sealed class PostgresMemoryRepository(NpgsqlDataSource dataSource) : IMem
         var workItems = new List<IndexingWorkItem>();
         while (await reader.ReadAsync(cancellationToken))
         {
-            workItems.Add(new IndexingWorkItem(ReadMemory(reader), reader.GetInt32(12)));
+            var action = reader.GetString(13) == "delete_pending" ? IndexingWorkAction.Delete : IndexingWorkAction.Upsert;
+            workItems.Add(new IndexingWorkItem(ReadMemory(reader), reader.GetInt32(12), action));
         }
 
         return workItems;
     }
 
-    public async Task CompleteAsync(Guid memoryId, int version, CancellationToken cancellationToken)
+    public async Task CompleteAsync(Guid memoryId, int version, IndexingWorkAction action, CancellationToken cancellationToken)
     {
         await using var command = dataSource.CreateCommand("""
-            UPDATE memory_versions
+            UPDATE memory_versions v
             SET indexing_status = 'complete',
                 indexing_lease_until = NULL,
                 indexing_last_error = NULL
-            WHERE memory_id = $1 AND version = $2;
+            FROM memories m
+            WHERE v.memory_id = $1 AND v.version = $2
+              AND m.id = v.memory_id
+                AND m.current_version = v.version
+                AND (($3 = 'upsert' AND m.deleted_at IS NULL)
+                    OR ($3 = 'delete' AND m.deleted_at IS NOT NULL));
+
+              UPDATE memory_versions current_version
+              SET indexing_status = CASE WHEN m.deleted_at IS NULL THEN 'pending' ELSE 'delete_pending' END,
+                 indexing_next_attempt_at = NOW(),
+                 indexing_lease_until = NULL
+              FROM memories m
+              WHERE m.id = $1
+                AND current_version.memory_id = m.id
+                AND current_version.version = m.current_version
+                    AND current_version.indexing_status = 'complete'
+                AND (m.current_version <> $2
+                    OR ($3 = 'upsert' AND m.deleted_at IS NOT NULL));
             """);
         command.Parameters.AddWithValue(memoryId);
         command.Parameters.AddWithValue(version);
+        command.Parameters.AddWithValue(action == IndexingWorkAction.Delete ? "delete" : "upsert");
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
     public async Task RetryAsync(Guid memoryId, int version, DateTimeOffset nextAttemptAt, string error, CancellationToken cancellationToken)
     {
         await using var command = dataSource.CreateCommand("""
-            UPDATE memory_versions
-            SET indexing_status = 'pending',
+            UPDATE memory_versions v
+            SET indexing_status = CASE WHEN m.deleted_at IS NULL THEN 'pending' ELSE 'delete_pending' END,
                 indexing_next_attempt_at = $3,
                 indexing_lease_until = NULL,
                 indexing_last_error = $4
-            WHERE memory_id = $1 AND version = $2;
+            FROM memories m
+            WHERE v.memory_id = $1 AND v.version = $2 AND m.id = v.memory_id;
+
+                        UPDATE memory_versions current_version
+                        SET indexing_status = CASE WHEN m.deleted_at IS NULL THEN 'pending' ELSE 'delete_pending' END,
+                                indexing_next_attempt_at = LEAST(current_version.indexing_next_attempt_at, $3),
+                                indexing_lease_until = NULL
+                        FROM memories m
+                        WHERE m.id = $1
+                            AND current_version.memory_id = m.id
+                            AND current_version.version = m.current_version
+                              AND current_version.indexing_status = 'complete'
+                            AND (m.current_version <> $2 OR m.deleted_at IS NOT NULL);
             """);
         command.Parameters.AddWithValue(memoryId);
         command.Parameters.AddWithValue(version);
@@ -367,9 +512,35 @@ public sealed class PostgresMemoryRepository(NpgsqlDataSource dataSource) : IMem
         }
     }
 
+    private static async Task<bool> HasProjectRoleAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        Guid projectId,
+        string actorId,
+        string[] roles,
+        CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand("""
+            SELECT EXISTS(
+                SELECT 1
+                FROM project_members
+                WHERE project_id = $1 AND actor_id = $2 AND role = ANY($3)
+            );
+            """, connection, transaction);
+        command.Parameters.AddWithValue(projectId);
+        command.Parameters.AddWithValue(actorId);
+        command.Parameters.AddWithValue(roles);
+        return await command.ExecuteScalarAsync(cancellationToken) is true;
+    }
+
     private static async Task<Guid> GetVersionIdAsync(NpgsqlConnection connection, NpgsqlTransaction? transaction, Guid memoryId, int version, CancellationToken cancellationToken)
     {
-        await using var command = new NpgsqlCommand("SELECT id FROM memory_versions WHERE memory_id = $1 AND version = $2;", connection, transaction);
+        await using var command = new NpgsqlCommand("""
+            SELECT v.id
+            FROM memory_versions v
+            JOIN memories m ON m.id = v.memory_id
+            WHERE v.memory_id = $1 AND v.version = $2 AND m.deleted_at IS NULL;
+            """, connection, transaction);
         command.Parameters.AddWithValue(memoryId);
         command.Parameters.AddWithValue(version);
         var result = await command.ExecuteScalarAsync(cancellationToken);
@@ -394,8 +565,9 @@ public sealed class PostgresMemoryRepository(NpgsqlDataSource dataSource) : IMem
                    (COUNT(f.id) FILTER (WHERE f.reason = 'irrelevant'))::int,
                    (COUNT(f.id) FILTER (WHERE f.reason = 'missing_evidence'))::int
             FROM memory_versions v
+            JOIN memories m ON m.id = v.memory_id
             LEFT JOIN memory_feedback f ON f.memory_version_id = v.id
-            WHERE v.memory_id = $1 AND v.version = $2
+            WHERE v.memory_id = $1 AND v.version = $2 AND m.deleted_at IS NULL
             GROUP BY v.memory_id, v.version;
             """, connection, transaction);
         command.Parameters.AddWithValue(memoryId);

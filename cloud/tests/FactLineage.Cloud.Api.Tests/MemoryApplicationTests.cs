@@ -1,18 +1,35 @@
 using FactLineage.Cloud.Api.Application;
+using FactLineage.Cloud.Api.Configuration;
 using FactLineage.Cloud.Api.Domain;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 
 namespace FactLineage.Cloud.Api.Tests;
 
 public sealed class MemoryApplicationTests
 {
     [Fact]
+    public async Task CreateProject_ForwardsAuthenticatedActorAsInitialOwner()
+    {
+        var repository = new FakeRepository();
+        var application = new MemoryApplication(repository, new FakeSearchIndex(), new FakeEmbeddingService(), CreateGlobalAdministrators(), NullLogger<MemoryApplication>.Instance);
+
+        await application.CreateProjectAsync(
+            new CreateProjectRequest(" Project ", null),
+            "tenant:owner",
+            CancellationToken.None);
+
+        Assert.Equal("tenant:owner", repository.LastProjectActorId);
+        Assert.Equal("Project", repository.LastProjectRequest!.Name);
+    }
+
+    [Fact]
     public async Task Report_PersistsMemoryWithoutCallingEmbeddingOrSearchIndex()
     {
         var repository = new FakeRepository();
         var search = new FakeSearchIndex { ThrowOnUpsert = true };
         var embeddings = new FakeEmbeddingService();
-        var application = new MemoryApplication(repository, search, embeddings, NullLogger<MemoryApplication>.Instance);
+        var application = new MemoryApplication(repository, search, embeddings, CreateGlobalAdministrators(), NullLogger<MemoryApplication>.Instance);
 
         var result = await application.ReportAsync(
             repository.ProjectId,
@@ -37,7 +54,7 @@ public sealed class MemoryApplicationTests
             "tenant:actor",
             CancellationToken.None);
         var search = new FakeSearchIndex { SearchHits = [new SearchHit(memory.MemoryId, 0.75)] };
-        var application = new MemoryApplication(repository, search, new ThrowingEmbeddingService(), NullLogger<MemoryApplication>.Instance);
+        var application = new MemoryApplication(repository, search, new ThrowingEmbeddingService(), CreateGlobalAdministrators(), NullLogger<MemoryApplication>.Instance);
 
         var result = Assert.Single(await application.SearchAsync(repository.ProjectId, "authentication", null, 10, CancellationToken.None));
 
@@ -51,7 +68,7 @@ public sealed class MemoryApplicationTests
     [Fact]
     public async Task Report_PersistsTrustedActorAndPrefersAgentName()
     {
-        var application = new MemoryApplication(new FakeRepository(), new FakeSearchIndex(), new FakeEmbeddingService(), NullLogger<MemoryApplication>.Instance);
+        var application = new MemoryApplication(new FakeRepository(), new FakeSearchIndex(), new FakeEmbeddingService(), CreateGlobalAdministrators(), NullLogger<MemoryApplication>.Instance);
 
         var result = await application.ReportAsync(
             Guid.NewGuid(),
@@ -67,7 +84,7 @@ public sealed class MemoryApplicationTests
     [Fact]
     public async Task Report_AcceptsLegacyCreatedByAsAgentName()
     {
-        var application = new MemoryApplication(new FakeRepository(), new FakeSearchIndex(), new FakeEmbeddingService(), NullLogger<MemoryApplication>.Instance);
+        var application = new MemoryApplication(new FakeRepository(), new FakeSearchIndex(), new FakeEmbeddingService(), CreateGlobalAdministrators(), NullLogger<MemoryApplication>.Instance);
 
         var result = await application.ReportAsync(
             Guid.NewGuid(),
@@ -83,7 +100,7 @@ public sealed class MemoryApplicationTests
     public async Task Revise_PersistsCurrentTrustedActorAndAgentName()
     {
         var repository = new FakeRepository();
-        var application = new MemoryApplication(repository, new FakeSearchIndex(), new FakeEmbeddingService(), NullLogger<MemoryApplication>.Instance);
+        var application = new MemoryApplication(repository, new FakeSearchIndex(), new FakeEmbeddingService(), CreateGlobalAdministrators(), NullLogger<MemoryApplication>.Instance);
         var original = await application.ReportAsync(
             repository.ProjectId,
             new ReportMemoryRequest("feature", "Versioned", "Version one.", null, [], AgentName: "First Agent"),
@@ -93,19 +110,112 @@ public sealed class MemoryApplicationTests
         var revised = await application.ReviseAsync(
             original.Memory.MemoryId,
             new ReviseMemoryRequest("Version two.", null, [], AgentName: "Second Agent"),
-            "tenant:second-actor",
+            "tenant:first-actor",
             CancellationToken.None);
 
         Assert.Equal(2, revised.Memory.Version);
         Assert.Equal("Second Agent", revised.Memory.AgentName);
-        Assert.Equal("tenant:second-actor", revised.Memory.ActorId);
+        Assert.Equal("tenant:first-actor", revised.Memory.ActorId);
+    }
+
+    [Theory]
+    [InlineData("tenant:reporter", false)]
+    [InlineData("tenant:owner", false)]
+    [InlineData("tenant:editor", false)]
+    [InlineData("tenant:administrator", true)]
+    public async Task Revise_AllowsReporterProjectEditorsOrGlobalAdministrator(string revisingActorId, bool configureAsGlobalAdministrator)
+    {
+        var repository = new FakeRepository();
+        var application = new MemoryApplication(
+            repository,
+            new FakeSearchIndex(),
+            new FakeEmbeddingService(),
+            CreateGlobalAdministrators(configureAsGlobalAdministrator ? [revisingActorId] : []),
+            NullLogger<MemoryApplication>.Instance);
+        var original = await application.ReportAsync(
+            repository.ProjectId,
+            new ReportMemoryRequest("feature", "Revise", "Version one.", null, [], AgentName: "Reporter"),
+            "tenant:reporter",
+            CancellationToken.None);
+
+        var revised = await application.ReviseAsync(
+            original.Memory.MemoryId,
+            new ReviseMemoryRequest("Version two.", null, [], AgentName: "Reviser"),
+            revisingActorId,
+            CancellationToken.None);
+
+        Assert.Equal(2, revised.Memory.Version);
+        Assert.Equal(revisingActorId, revised.Memory.ActorId);
+    }
+
+    [Fact]
+    public async Task Revise_RejectsActorWithoutEditPermission()
+    {
+        var repository = new FakeRepository();
+        var application = new MemoryApplication(repository, new FakeSearchIndex(), new FakeEmbeddingService(), CreateGlobalAdministrators(), NullLogger<MemoryApplication>.Instance);
+        var original = await application.ReportAsync(
+            repository.ProjectId,
+            new ReportMemoryRequest("feature", "Revise", "Version one.", null, [], AgentName: "Reporter"),
+            "tenant:reporter",
+            CancellationToken.None);
+
+        var exception = await Assert.ThrowsAsync<DomainException>(() => application.ReviseAsync(
+            original.Memory.MemoryId,
+            new ReviseMemoryRequest("Version two.", null, [], AgentName: "Member"),
+            "tenant:member",
+            CancellationToken.None));
+
+        Assert.Equal("MEMORY_REVISE_FORBIDDEN", exception.Code);
+    }
+
+    [Theory]
+    [InlineData("tenant:reporter", false)]
+    [InlineData("tenant:owner", false)]
+    [InlineData("tenant:administrator", true)]
+    public async Task Delete_AllowsReporterProjectOwnerOrGlobalAdministrator(string deletingActorId, bool configureAsGlobalAdministrator)
+    {
+        var repository = new FakeRepository();
+        var application = new MemoryApplication(
+            repository,
+            new FakeSearchIndex(),
+            new FakeEmbeddingService(),
+            CreateGlobalAdministrators(configureAsGlobalAdministrator ? [deletingActorId] : []),
+            NullLogger<MemoryApplication>.Instance);
+        var original = await application.ReportAsync(
+            repository.ProjectId,
+            new ReportMemoryRequest("feature", "Delete", "Delete me.", null, [], AgentName: "Reporter"),
+            "tenant:reporter",
+            CancellationToken.None);
+
+        var result = await application.DeleteAsync(original.Memory.MemoryId, deletingActorId, " no longer valid ", CancellationToken.None);
+
+        Assert.Equal("pending", result.IndexingStatus);
+        Assert.Equal("no longer valid", result.Reason);
+        Assert.Null(await repository.GetMemoryAsync(original.Memory.MemoryId, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task Delete_RejectsActorWithoutDeletePermission()
+    {
+        var repository = new FakeRepository();
+        var application = new MemoryApplication(repository, new FakeSearchIndex(), new FakeEmbeddingService(), CreateGlobalAdministrators(), NullLogger<MemoryApplication>.Instance);
+        var original = await application.ReportAsync(
+            repository.ProjectId,
+            new ReportMemoryRequest("feature", "Delete", "Delete me.", null, [], AgentName: "Reporter"),
+            "tenant:reporter",
+            CancellationToken.None);
+
+        var exception = await Assert.ThrowsAsync<DomainException>(() =>
+            application.DeleteAsync(original.Memory.MemoryId, "tenant:member", null, CancellationToken.None));
+
+        Assert.Equal("MEMORY_DELETE_FORBIDDEN", exception.Code);
     }
 
     [Fact]
     public async Task SubmitFeedback_NormalizesAndForwardsAuthenticatedActor()
     {
         var repository = new FakeRepository();
-        var application = new MemoryApplication(repository, new FakeSearchIndex(), new FakeEmbeddingService(), NullLogger<MemoryApplication>.Instance);
+        var application = new MemoryApplication(repository, new FakeSearchIndex(), new FakeEmbeddingService(), CreateGlobalAdministrators(), NullLogger<MemoryApplication>.Instance);
 
         var result = await application.SubmitFeedbackAsync(
             Guid.NewGuid(),
@@ -129,7 +239,7 @@ public sealed class MemoryApplicationTests
     [InlineData("other", "useful")]
     public async Task SubmitFeedback_RejectsInvalidSentimentReasonPairs(string sentiment, string reason)
     {
-        var application = new MemoryApplication(new FakeRepository(), new FakeSearchIndex(), new FakeEmbeddingService(), NullLogger<MemoryApplication>.Instance);
+        var application = new MemoryApplication(new FakeRepository(), new FakeSearchIndex(), new FakeEmbeddingService(), CreateGlobalAdministrators(), NullLogger<MemoryApplication>.Instance);
 
         await Assert.ThrowsAsync<DomainException>(() => application.SubmitFeedbackAsync(
             Guid.NewGuid(),
@@ -171,6 +281,8 @@ public sealed class MemoryApplicationTests
             return ThrowOnUpsert ? throw new InvalidOperationException("Index unavailable.") : Task.CompletedTask;
         }
 
+        public Task DeleteAsync(Guid memoryId, CancellationToken cancellationToken) => Task.CompletedTask;
+
         public Task<IReadOnlyList<SearchHit>> SearchAsync(Guid projectId, string query, string? type, int limit, ReadOnlyMemory<float>? embedding, CancellationToken cancellationToken)
         {
             LastSearchEmbedding = embedding;
@@ -181,15 +293,22 @@ public sealed class MemoryApplicationTests
     private sealed class FakeRepository : IMemoryRepository
     {
         private readonly Dictionary<Guid, MemoryRecord> _memories = [];
+        private readonly Dictionary<Guid, string> _reporterActorIds = [];
         public Guid ProjectId { get; } = Guid.NewGuid();
         public bool NeedsReview { get; init; }
+        public string? LastProjectActorId { get; private set; }
+        public CreateProjectRequest? LastProjectRequest { get; private set; }
         public string? LastActorId { get; private set; }
         public MemoryFeedbackRequest? LastFeedbackRequest { get; private set; }
 
         public Task InitializeAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
-        public Task<ProjectRecord> CreateProjectAsync(CreateProjectRequest request, CancellationToken cancellationToken) =>
-            Task.FromResult(new ProjectRecord(ProjectId, request.Name, request.RepositoryUrl, DateTimeOffset.UtcNow));
+        public Task<ProjectRecord> CreateProjectAsync(CreateProjectRequest request, string actorId, CancellationToken cancellationToken)
+        {
+            LastProjectRequest = request;
+            LastProjectActorId = actorId;
+            return Task.FromResult(new ProjectRecord(ProjectId, request.Name, request.RepositoryUrl, DateTimeOffset.UtcNow));
+        }
 
         public Task<IReadOnlyList<ProjectRecord>> ListProjectsAsync(CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<ProjectRecord>>([new ProjectRecord(ProjectId, "first", null, DateTimeOffset.UtcNow)]);
@@ -198,12 +317,18 @@ public sealed class MemoryApplicationTests
         {
             var memory = new MemoryRecord(Guid.NewGuid(), projectId, request.Type, request.Title, 1, request.Summary, request.Details, request.CodeReferences, contentText, request.AgentName!, DateTimeOffset.UtcNow, actorId);
             _memories[memory.MemoryId] = memory;
+            _reporterActorIds[memory.MemoryId] = actorId;
             return Task.FromResult(memory);
         }
 
-        public Task<MemoryRecord> ReviseMemoryAsync(Guid memoryId, ReviseMemoryRequest request, string contentText, string actorId, CancellationToken cancellationToken)
+        public Task<MemoryRecord> ReviseMemoryAsync(Guid memoryId, ReviseMemoryRequest request, string contentText, string actorId, bool isGlobalAdministrator, CancellationToken cancellationToken)
         {
             var current = _memories[memoryId];
+            if (_reporterActorIds[memoryId] != actorId && actorId is not ("tenant:owner" or "tenant:editor") && !isGlobalAdministrator)
+            {
+                throw new DomainException("MEMORY_REVISE_FORBIDDEN", "The actor cannot revise this memory.");
+            }
+
             var revised = current with
             {
                 Version = current.Version + 1,
@@ -217,6 +342,22 @@ public sealed class MemoryApplicationTests
             };
             _memories[memoryId] = revised;
             return Task.FromResult(revised);
+        }
+
+        public Task<MemoryDeletionResult> DeleteMemoryAsync(Guid memoryId, string actorId, bool isGlobalAdministrator, string? reason, CancellationToken cancellationToken)
+        {
+            if (!_memories.ContainsKey(memoryId))
+            {
+                throw new DomainException("MEMORY_NOT_FOUND", $"Memory '{memoryId}' was not found.");
+            }
+
+            if (_reporterActorIds[memoryId] != actorId && actorId != "tenant:owner" && !isGlobalAdministrator)
+            {
+                throw new DomainException("MEMORY_DELETE_FORBIDDEN", "The actor cannot delete this memory.");
+            }
+
+            _memories.Remove(memoryId);
+            return Task.FromResult(new MemoryDeletionResult(memoryId, DateTimeOffset.UtcNow, actorId, reason, "pending"));
         }
 
         public Task<MemoryRecord?> GetMemoryAsync(Guid memoryId, CancellationToken cancellationToken) =>
@@ -249,4 +390,13 @@ public sealed class MemoryApplicationTests
         private static MemoryFeedbackSummary Summary(Guid memoryId, int version, bool needsReview) =>
             new(memoryId, version, 0, needsReview ? 1 : 0, 0, needsReview ? 1 : 0, 0, 0, needsReview);
     }
+
+    private static GlobalAdministratorPolicy CreateGlobalAdministrators(string[]? actorIds = null) =>
+        new(Options.Create(new CloudOptions
+        {
+            Authorization = new AuthorizationOptions
+            {
+                GlobalAdministratorActorIds = actorIds ?? []
+            }
+        }));
 }

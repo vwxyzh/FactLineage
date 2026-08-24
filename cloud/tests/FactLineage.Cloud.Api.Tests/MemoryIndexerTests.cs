@@ -73,6 +73,51 @@ public sealed class MemoryIndexerTests
         Assert.Null(workStore.Retried);
     }
 
+    [Fact]
+    public async Task Process_DeletesSearchDocumentWithoutCreatingEmbedding()
+    {
+        var workStore = new FakeWorkStore();
+        var searchIndex = new FakeSearchIndex();
+        var embeddings = new FakeEmbeddingService();
+        var workItem = CreateWorkItem(attempt: 1) with { Action = IndexingWorkAction.Delete };
+        var indexer = new MemoryIndexer(
+            embeddings,
+            searchIndex,
+            workStore,
+            new FixedTimeProvider(Now),
+            NullLogger<MemoryIndexer>.Instance);
+
+        await indexer.ProcessAsync(workItem, CancellationToken.None);
+
+        Assert.Equal(workItem.Memory.MemoryId, searchIndex.DeletedMemoryId);
+        Assert.Equal(IndexingWorkAction.Delete, workStore.CompletedAction);
+        Assert.Equal(0, embeddings.CallCount);
+        Assert.Equal(0, searchIndex.UpsertCallCount);
+    }
+
+    [Fact]
+    public async Task Process_SchedulesRetryWhenSearchDeletionFails()
+    {
+        var workStore = new FakeWorkStore();
+        var searchIndex = new FakeSearchIndex { ThrowOnDelete = true };
+        var embeddings = new FakeEmbeddingService();
+        var workItem = CreateWorkItem(attempt: 2) with { Action = IndexingWorkAction.Delete };
+        var indexer = new MemoryIndexer(
+            embeddings,
+            searchIndex,
+            workStore,
+            new FixedTimeProvider(Now),
+            NullLogger<MemoryIndexer>.Instance);
+
+        await indexer.ProcessAsync(workItem, CancellationToken.None);
+
+        Assert.Null(workStore.Completed);
+        Assert.NotNull(workStore.Retried);
+        Assert.InRange(workStore.Retried.Value.NextAttemptAt, Now.AddSeconds(10), Now.AddSeconds(11));
+        Assert.Equal(0, embeddings.CallCount);
+        Assert.Equal(0, searchIndex.UpsertCallCount);
+    }
+
     private static IndexingWorkItem CreateWorkItem(int attempt) =>
         new(
             new MemoryRecord(
@@ -97,8 +142,13 @@ public sealed class MemoryIndexerTests
 
     private sealed class FakeEmbeddingService : IEmbeddingService
     {
-        public Task<ReadOnlyMemory<float>> CreateAsync(string text, CancellationToken cancellationToken) =>
-            Task.FromResult<ReadOnlyMemory<float>>(new float[] { 1, 0 });
+        public int CallCount { get; private set; }
+
+        public Task<ReadOnlyMemory<float>> CreateAsync(string text, CancellationToken cancellationToken)
+        {
+            CallCount++;
+            return Task.FromResult<ReadOnlyMemory<float>>(new float[] { 1, 0 });
+        }
     }
 
     private sealed class ThrowingEmbeddingService : IEmbeddingService
@@ -109,8 +159,10 @@ public sealed class MemoryIndexerTests
 
     private sealed class FakeSearchIndex : IMemorySearchIndex
     {
+        public bool ThrowOnDelete { get; init; }
         public int UpsertCallCount { get; private set; }
         public ReadOnlyMemory<float>? LastEmbedding { get; private set; }
+        public Guid? DeletedMemoryId { get; private set; }
 
         public Task InitializeAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
@@ -118,6 +170,13 @@ public sealed class MemoryIndexerTests
         {
             UpsertCallCount++;
             LastEmbedding = embedding;
+            return Task.CompletedTask;
+        }
+
+        public Task DeleteAsync(Guid memoryId, CancellationToken cancellationToken)
+        {
+            if (ThrowOnDelete) throw new InvalidOperationException("Index unavailable.");
+            DeletedMemoryId = memoryId;
             return Task.CompletedTask;
         }
 
@@ -129,15 +188,17 @@ public sealed class MemoryIndexerTests
     {
         public bool ThrowOnComplete { get; init; }
         public (Guid MemoryId, int Version)? Completed { get; private set; }
+        public IndexingWorkAction? CompletedAction { get; private set; }
         public (Guid MemoryId, int Version, DateTimeOffset NextAttemptAt, string Error)? Retried { get; private set; }
 
         public Task<IReadOnlyList<IndexingWorkItem>> ClaimAsync(int batchSize, TimeSpan leaseDuration, CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<IndexingWorkItem>>([]);
 
-        public Task CompleteAsync(Guid memoryId, int version, CancellationToken cancellationToken)
+        public Task CompleteAsync(Guid memoryId, int version, IndexingWorkAction action, CancellationToken cancellationToken)
         {
             if (ThrowOnComplete) throw new InvalidOperationException("Database unavailable.");
             Completed = (memoryId, version);
+            CompletedAction = action;
             return Task.CompletedTask;
         }
 

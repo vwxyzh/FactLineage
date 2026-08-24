@@ -48,6 +48,13 @@ public sealed record MemoryRecord(
 
 public sealed record MemoryWriteResult(MemoryRecord Memory, string IndexingStatus);
 
+public sealed record MemoryDeletionResult(
+    Guid MemoryId,
+    DateTimeOffset DeletedAt,
+    string DeletedByActorId,
+    string? Reason,
+    string IndexingStatus);
+
 public sealed record MemoryFeedbackRequest(
     string Sentiment,
     string Reason,

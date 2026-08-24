@@ -50,6 +50,7 @@ Edit [infra/deploy.parameters.json](infra/deploy.parameters.json) before deploym
 - Azure OpenAI account, embedding deployment, SKU, and capacity
 - image repository and tag
 - Entra API audience
+- global FactLineage administrator actor IDs in `<tenantId>:<subjectId>` format
 
 Registry, PostgreSQL, Search, and Azure OpenAI account names must be globally unique. The embedding model version must be available in the selected region.
 
@@ -93,6 +94,7 @@ Running the API locally requires the `Cloud__*` configuration values used in [ap
 | Report memory | `POST /v1/projects/{projectId}/memories` |
 | Revise memory | `POST /v1/memories/{memoryId}/versions` |
 | Get memory | `GET /v1/memories/{memoryId}` |
+| Delete memory | `DELETE /v1/memories/{memoryId}?reason={optionalReason}` |
 | Search memories | `POST /v1/projects/{projectId}/search` |
 | Submit or replace feedback | `PUT /v1/memories/{memoryId}/versions/{version}/feedback` |
 | Delete caller feedback | `DELETE /v1/memories/{memoryId}/versions/{version}/feedback` |
@@ -100,7 +102,11 @@ Running the API locally requires the `Cloud__*` configuration values used in [ap
 | Rebuild search index | `POST /internal/reindex` |
 | MCP Streamable HTTP | `/mcp` |
 
-Except for `/health`, documentation, and instance discovery, all endpoints require an Entra bearer token. The MCP server exposes `create_project`, `list_projects`, `report_memory`, `search_memories`, `get_memory`, `submit_memory_feedback`, and `get_memory_feedback_summary`.
+Except for `/health`, documentation, and instance discovery, all endpoints require an Entra bearer token. The MCP server exposes `create_project`, `list_projects`, `report_memory`, `search_memories`, `get_memory`, `revise_memory`, `delete_memory`, `submit_memory_feedback`, and `get_memory_feedback_summary`.
+
+Memory deletion is a soft delete. The original reporter, a project owner, or an actor listed in `globalAdministratorActorIds` may delete a memory. Deleted memories are hidden immediately from reads and search hydration, while Azure AI Search document removal runs through the durable indexing worker.
+
+Memory revision appends an immutable version. The original reporter, a project owner or editor, or an actor listed in `globalAdministratorActorIds` may revise a memory.
 
 Feedback is scoped to an immutable memory version. Actor identity comes from the validated Entra token, not from tool or request input. Negative reasons `incorrect`, `stale`, and `missing_evidence` set `needsReview`; `irrelevant` records retrieval quality without asserting that the memory is wrong. Feedback does not change search ranking.
 

@@ -14,8 +14,14 @@ param openAiAccountName string
 param embeddingDeploymentName string
 param embeddingDimensions int = 1536
 param apiAudience string
+param globalAdministratorActorIds array = []
 param containerImage string
 param tags object = {}
+
+var globalAdministratorEnvironmentVariables = [for (actorId, index) in globalAdministratorActorIds: {
+  name: 'Cloud__Authorization__GlobalAdministratorActorIds__${index}'
+  value: actorId
+}]
 
 resource identity 'Microsoft.ManagedIdentity/userAssignedIdentities@2024-11-30' existing = {
   name: managedIdentityName
@@ -61,7 +67,7 @@ resource app 'Microsoft.App/containerApps@2025-01-01' = {
         {
           name: 'api'
           image: containerImage
-          env: [
+          env: concat([
             {
               name: 'ASPNETCORE_URLS'
               value: 'http://+:8080'
@@ -114,7 +120,7 @@ resource app 'Microsoft.App/containerApps@2025-01-01' = {
               name: 'Cloud__OpenAi__EmbeddingDimensions'
               value: string(embeddingDimensions)
             }
-          ]
+          ], globalAdministratorEnvironmentVariables)
           resources: {
             cpu: json('0.5')
             memory: '1Gi'

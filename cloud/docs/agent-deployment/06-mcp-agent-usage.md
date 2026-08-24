@@ -116,7 +116,7 @@ One memory should represent one independently searchable unit:
 
 ## Search before report
 
-Search the cloud project using behavior and error language before reporting. If a memory already owns the concept, revise it when revision tooling is available. Otherwise choose a title and boundary that do not duplicate an existing unit.
+Search the cloud project using behavior and error language before reporting. If a memory already owns the concept, use `revise_memory`. Otherwise choose a title and boundary that do not duplicate an existing unit.
 
 ## Feedback workflow
 

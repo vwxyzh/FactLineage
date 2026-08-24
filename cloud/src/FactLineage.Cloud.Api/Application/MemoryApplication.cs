@@ -7,18 +7,24 @@ public sealed class MemoryApplication(
     IMemoryRepository repository,
     IMemorySearchIndex searchIndex,
     IEmbeddingService embeddings,
+    GlobalAdministratorPolicy globalAdministrators,
     ILogger<MemoryApplication> logger)
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
-    public Task<ProjectRecord> CreateProjectAsync(CreateProjectRequest request, CancellationToken cancellationToken)
+    public Task<ProjectRecord> CreateProjectAsync(CreateProjectRequest request, string actorId, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(request.Name))
         {
             throw new DomainException("INVALID_PROJECT_NAME", "Project name is required.");
         }
 
-        return repository.CreateProjectAsync(request with { Name = request.Name.Trim() }, cancellationToken);
+        if (string.IsNullOrWhiteSpace(actorId))
+        {
+            throw new DomainException("ACTOR_IDENTITY_REQUIRED", "A stable authenticated actor identity is required.");
+        }
+
+        return repository.CreateProjectAsync(request with { Name = request.Name.Trim() }, actorId, cancellationToken);
     }
 
     public Task<IReadOnlyList<ProjectRecord>> ListProjectsAsync(CancellationToken cancellationToken) =>
@@ -49,8 +55,30 @@ public sealed class MemoryApplication(
             ?? throw new DomainException("MEMORY_NOT_FOUND", $"Memory '{memoryId}' was not found.");
         var normalized = request with { Summary = request.Summary.Trim(), CreatedBy = agentName, AgentName = agentName };
         var contentText = CreateContentText(current.Title, normalized.Summary, normalized.Details, normalized.CodeReferences);
-        var memory = await repository.ReviseMemoryAsync(memoryId, normalized, contentText, actorId, cancellationToken);
+        var memory = await repository.ReviseMemoryAsync(
+            memoryId,
+            normalized,
+            contentText,
+            actorId,
+            globalAdministrators.IsAdministrator(actorId),
+            cancellationToken);
         return new MemoryWriteResult(memory, "pending");
+    }
+
+    public Task<MemoryDeletionResult> DeleteAsync(Guid memoryId, string actorId, string? reason, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(actorId))
+        {
+            throw new DomainException("ACTOR_IDENTITY_REQUIRED", "A stable authenticated actor identity is required.");
+        }
+
+        var normalizedReason = NormalizeOptionalText(reason, 1000, "INVALID_DELETION_REASON", "Deletion reason must not exceed 1000 characters.");
+        return repository.DeleteMemoryAsync(
+            memoryId,
+            actorId,
+            globalAdministrators.IsAdministrator(actorId),
+            normalizedReason,
+            cancellationToken);
     }
 
     public async Task<MemoryRecord> GetAsync(Guid memoryId, CancellationToken cancellationToken)

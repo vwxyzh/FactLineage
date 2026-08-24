@@ -19,6 +19,7 @@
   "embeddingSkuName": "GlobalStandard",
   "embeddingDimensions": 1536,
   "apiAudience": "api://replace-with-your-entra-application-id",
+  "globalAdministratorActorIds": [],
   "imageRepository": "<your-image-repository>",
   "imageTag": "<your-image-tag>"
 }

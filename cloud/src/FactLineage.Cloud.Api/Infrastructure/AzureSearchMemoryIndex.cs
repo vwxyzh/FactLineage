@@ -85,6 +85,11 @@ public sealed class AzureSearchMemoryIndex : IMemorySearchIndex
         await _searchClient.MergeOrUploadDocumentsAsync([document], cancellationToken: cancellationToken);
     }
 
+    public async Task DeleteAsync(Guid memoryId, CancellationToken cancellationToken)
+    {
+        await _searchClient.DeleteDocumentsAsync("memoryId", [memoryId.ToString()], cancellationToken: cancellationToken);
+    }
+
     public async Task<IReadOnlyList<SearchHit>> SearchAsync(Guid projectId, string query, string? type, int limit, ReadOnlyMemory<float>? embedding, CancellationToken cancellationToken)
     {
         try

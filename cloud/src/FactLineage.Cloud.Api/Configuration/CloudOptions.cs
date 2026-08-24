@@ -16,6 +16,9 @@ public sealed class CloudOptions
     public string ApiAudience { get; init; } = string.Empty;
 
     [Required]
+    public AuthorizationOptions Authorization { get; init; } = new();
+
+    [Required]
     public PostgreSqlOptions PostgreSql { get; init; } = new();
 
     [Required]
@@ -23,6 +26,11 @@ public sealed class CloudOptions
 
     [Required]
     public OpenAiOptions OpenAi { get; init; } = new();
+}
+
+public sealed class AuthorizationOptions
+{
+    public string[] GlobalAdministratorActorIds { get; init; } = [];
 }
 
 public sealed class PostgreSqlOptions

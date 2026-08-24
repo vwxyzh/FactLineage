@@ -16,6 +16,8 @@ public sealed class ApiExceptionHandler(IProblemDetailsService problemDetails, I
                 (StatusCodes.Status404NotFound, domain.Message, domain.Code),
             DomainException domain when domain.Code == "PROJECT_ALREADY_EXISTS" =>
                 (StatusCodes.Status409Conflict, domain.Message, domain.Code),
+            DomainException domain when domain.Code.EndsWith("_FORBIDDEN", StringComparison.Ordinal) =>
+                (StatusCodes.Status403Forbidden, domain.Message, domain.Code),
             DomainException domain =>
                 (StatusCodes.Status400BadRequest, domain.Message, domain.Code),
             _ => (StatusCodes.Status500InternalServerError, "An unexpected error occurred.", "INTERNAL_ERROR")

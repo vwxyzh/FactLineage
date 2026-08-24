@@ -12,6 +12,25 @@ public sealed class MemoryIndexer(
 {
     public async Task ProcessAsync(IndexingWorkItem workItem, CancellationToken cancellationToken)
     {
+        if (workItem.Action == IndexingWorkAction.Delete)
+        {
+            try
+            {
+                await searchIndex.DeleteAsync(workItem.Memory.MemoryId, cancellationToken);
+                await workStore.CompleteAsync(workItem.Memory.MemoryId, workItem.Memory.Version, workItem.Action, cancellationToken);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception exception)
+            {
+                await HandleIndexingFailureAsync(workItem, exception, cancellationToken);
+            }
+
+            return;
+        }
+
         ReadOnlyMemory<float> embedding;
         try
         {
@@ -41,7 +60,7 @@ public sealed class MemoryIndexer(
             return;
         }
 
-        await workStore.CompleteAsync(workItem.Memory.MemoryId, workItem.Memory.Version, cancellationToken);
+        await workStore.CompleteAsync(workItem.Memory.MemoryId, workItem.Memory.Version, workItem.Action, cancellationToken);
     }
 
     private async Task HandleIndexingFailureAsync(IndexingWorkItem workItem, Exception exception, CancellationToken cancellationToken)
@@ -53,7 +72,10 @@ public sealed class MemoryIndexer(
             workItem.Memory.Version,
             workItem.Attempt);
 
-        await TryUpsertKeywordProjectionAsync(workItem.Memory, cancellationToken);
+        if (workItem.Action == IndexingWorkAction.Upsert)
+        {
+            await TryUpsertKeywordProjectionAsync(workItem.Memory, cancellationToken);
+        }
         var nextAttemptAt = timeProvider.GetUtcNow() + CalculateRetryDelay(workItem);
         await workStore.RetryAsync(
             workItem.Memory.MemoryId,

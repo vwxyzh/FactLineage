@@ -22,4 +22,28 @@ public sealed class MemoryToolsMetadataTests
         Assert.Contains("never infer irrelevant from a low score alone", reasonDescription, StringComparison.Ordinal);
         Assert.Contains("do not rate an unused low-score result", reasonDescription, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void DeleteDescription_StatesAuthorizationBoundary()
+    {
+        var delete = typeof(MemoryTools).GetMethod(nameof(MemoryTools.DeleteMemoryAsync))!;
+
+        var description = delete.GetCustomAttribute<DescriptionAttribute>()!.Description;
+
+        Assert.Contains("original reporter", description, StringComparison.Ordinal);
+        Assert.Contains("project owner", description, StringComparison.Ordinal);
+        Assert.Contains("global FactLineage administrator", description, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ReviseDescription_StatesAuthorizationBoundary()
+    {
+        var revise = typeof(MemoryTools).GetMethod(nameof(MemoryTools.ReviseMemoryAsync))!;
+
+        var description = revise.GetCustomAttribute<DescriptionAttribute>()!.Description;
+
+        Assert.Contains("original reporter", description, StringComparison.Ordinal);
+        Assert.Contains("project owner or editor", description, StringComparison.Ordinal);
+        Assert.Contains("global FactLineage administrator", description, StringComparison.Ordinal);
+    }
 }

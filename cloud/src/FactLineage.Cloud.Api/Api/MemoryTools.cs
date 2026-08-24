@@ -14,7 +14,10 @@ public sealed class MemoryTools(MemoryApplication application, IHttpContextAcces
         [Description("Unique project name.")] string name,
         [Description("Optional source repository URL.")] string? repositoryUrl = null,
         CancellationToken cancellationToken = default) =>
-        application.CreateProjectAsync(new CreateProjectRequest(name, repositoryUrl), cancellationToken);
+        application.CreateProjectAsync(
+            new CreateProjectRequest(name, repositoryUrl),
+            ActorIdentity.FromClaims(httpContextAccessor.HttpContext?.User),
+            cancellationToken);
 
     [McpServerTool(Name = "list_projects")]
     [Description("Lists FactLineage projects and their identifiers.")]
@@ -49,6 +52,30 @@ public sealed class MemoryTools(MemoryApplication application, IHttpContextAcces
         [Description("Memory identifier.")] Guid memoryId,
         CancellationToken cancellationToken) =>
         application.GetAsync(memoryId, cancellationToken);
+
+    [McpServerTool(Name = "revise_memory")]
+    [Description("Appends an immutable memory version. Only its original reporter, a project owner or editor, or a configured global FactLineage administrator may revise it.")]
+    public Task<MemoryWriteResult> ReviseMemoryAsync(
+        [Description("Memory identifier.")] Guid memoryId,
+        [Description("Revision including summary, details, code references, and agentName. Legacy createdBy is accepted as the agent display label.")] ReviseMemoryRequest request,
+        CancellationToken cancellationToken) =>
+        application.ReviseAsync(
+            memoryId,
+            request,
+            ActorIdentity.FromClaims(httpContextAccessor.HttpContext?.User),
+            cancellationToken);
+
+    [McpServerTool(Name = "delete_memory")]
+    [Description("Soft-deletes a memory. Only its original reporter, a project owner, or a configured global FactLineage administrator may delete it.")]
+    public Task<MemoryDeletionResult> DeleteMemoryAsync(
+        [Description("Memory identifier.")] Guid memoryId,
+        [Description("Optional deletion reason, up to 1000 characters.")] string? reason = null,
+        CancellationToken cancellationToken = default) =>
+        application.DeleteAsync(
+            memoryId,
+            ActorIdentity.FromClaims(httpContextAccessor.HttpContext?.User),
+            reason,
+            cancellationToken);
 
     [McpServerTool(Name = "submit_memory_feedback")]
     [Description("Submits or replaces the authenticated caller's quality feedback for one immutable memory version.")]
