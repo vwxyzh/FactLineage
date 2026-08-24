@@ -42,11 +42,16 @@ builder.Services.AddHttpContextAccessor();
 builder.Services.AddProblemDetails();
 builder.Services.AddExceptionHandler<ApiExceptionHandler>();
 builder.Services.AddSingleton<NpgsqlDataSource>(PostgresDataSourceFactory.Create);
-builder.Services.AddSingleton<IMemoryRepository, PostgresMemoryRepository>();
+builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddSingleton<PostgresMemoryRepository>();
+builder.Services.AddSingleton<IMemoryRepository>(services => services.GetRequiredService<PostgresMemoryRepository>());
+builder.Services.AddSingleton<IIndexingWorkStore>(services => services.GetRequiredService<PostgresMemoryRepository>());
 builder.Services.AddSingleton<IEmbeddingService, AzureOpenAiEmbeddingService>();
 builder.Services.AddSingleton<IMemorySearchIndex, AzureSearchMemoryIndex>();
+builder.Services.AddSingleton<MemoryIndexer>();
 builder.Services.AddSingleton<MemoryApplication>();
 builder.Services.AddHostedService<CloudInitializer>();
+builder.Services.AddHostedService<IndexingBackgroundService>();
 builder.Services.AddMcpServer().WithHttpTransport().WithTools<MemoryTools>();
 builder.Services.AddHealthChecks();
 

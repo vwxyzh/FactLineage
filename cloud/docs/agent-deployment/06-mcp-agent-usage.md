@@ -127,6 +127,8 @@ Feedback applies to an immutable version. Use `submit_memory_feedback` with `use
 - `irrelevant`: did not match this search intent; does not prove the memory is wrong.
 - `missing_evidence`: references are absent or insufficient.
 
+Search `score` is a provider-specific relevance signal, not a normalized quality rating. Semantic reranker scores and fallback search scores do not share a reliable threshold. Never submit `irrelevant` only because a score is low. Inspect the result first and use `irrelevant` only when its content does not match the submitted search intent. Do not submit feedback for an unused low-score result.
+
 `incorrect`, `stale`, and `missing_evidence` contribute to `needsReview`. Comments are suggestions until source verification. Feedback does not edit memory content, delete versions, or change search score. Use HTTP DELETE when the caller must remove its own current feedback.
 
 ## Upload verification

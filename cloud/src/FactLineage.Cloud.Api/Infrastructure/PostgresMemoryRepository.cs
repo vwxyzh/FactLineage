@@ -5,7 +5,7 @@ using Npgsql;
 
 namespace FactLineage.Cloud.Api.Infrastructure;
 
-public sealed class PostgresMemoryRepository(NpgsqlDataSource dataSource) : IMemoryRepository
+public sealed class PostgresMemoryRepository(NpgsqlDataSource dataSource) : IMemoryRepository, IIndexingWorkStore
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private const string CurrentMemoryColumns = """
@@ -46,6 +46,11 @@ public sealed class PostgresMemoryRepository(NpgsqlDataSource dataSource) : IMem
                 UNIQUE(memory_id, version)
             );
             ALTER TABLE memory_versions ADD COLUMN IF NOT EXISTS actor_id TEXT NULL;
+            ALTER TABLE memory_versions ADD COLUMN IF NOT EXISTS indexing_status TEXT NOT NULL DEFAULT 'pending';
+            ALTER TABLE memory_versions ADD COLUMN IF NOT EXISTS indexing_attempts INTEGER NOT NULL DEFAULT 0;
+            ALTER TABLE memory_versions ADD COLUMN IF NOT EXISTS indexing_next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+            ALTER TABLE memory_versions ADD COLUMN IF NOT EXISTS indexing_lease_until TIMESTAMPTZ NULL;
+            ALTER TABLE memory_versions ADD COLUMN IF NOT EXISTS indexing_last_error TEXT NULL;
             CREATE TABLE IF NOT EXISTS memory_feedback (
                 id UUID PRIMARY KEY,
                 memory_version_id UUID NOT NULL REFERENCES memory_versions(id) ON DELETE CASCADE,
@@ -62,6 +67,9 @@ public sealed class PostgresMemoryRepository(NpgsqlDataSource dataSource) : IMem
             );
             CREATE INDEX IF NOT EXISTS ix_memories_project_type ON memories(project_id, type);
             CREATE INDEX IF NOT EXISTS ix_memory_feedback_version_reason ON memory_feedback(memory_version_id, reason);
+            CREATE INDEX IF NOT EXISTS ix_memory_versions_pending_indexing
+                ON memory_versions(indexing_next_attempt_at)
+                WHERE indexing_status = 'pending';
             """;
         await using var command = dataSource.CreateCommand(sql);
         await command.ExecuteNonQueryAsync(cancellationToken);
@@ -189,6 +197,78 @@ public sealed class PostgresMemoryRepository(NpgsqlDataSource dataSource) : IMem
     {
         await using var command = dataSource.CreateCommand(CurrentMemoryColumns);
         return await ReadMemoriesAsync(command, cancellationToken);
+    }
+
+    public async Task<IReadOnlyList<IndexingWorkItem>> ClaimAsync(int batchSize, TimeSpan leaseDuration, CancellationToken cancellationToken)
+    {
+        await using var command = dataSource.CreateCommand($"""
+            WITH candidates AS (
+                SELECT v.id
+                FROM memory_versions v
+                JOIN memories m ON m.id = v.memory_id AND m.current_version = v.version
+                WHERE v.indexing_status = 'pending'
+                  AND v.indexing_next_attempt_at <= NOW()
+                  AND (v.indexing_lease_until IS NULL OR v.indexing_lease_until <= NOW())
+                ORDER BY v.indexing_next_attempt_at, v.created_at
+                FOR UPDATE OF v SKIP LOCKED
+                LIMIT $1
+            ), claimed AS (
+                UPDATE memory_versions v
+                SET indexing_lease_until = NOW() + $2,
+                    indexing_attempts = v.indexing_attempts + 1
+                FROM candidates c
+                WHERE v.id = c.id
+                RETURNING v.id, v.indexing_attempts
+            )
+                 SELECT m.id, m.project_id, m.type, m.title, v.version, v.summary,
+                     v.details::text, v.code_references::text, v.content_text, v.created_by, v.created_at, v.actor_id,
+                     c.indexing_attempts
+                 FROM memories m
+                 JOIN memory_versions v ON v.memory_id = m.id AND v.version = m.current_version
+            JOIN claimed c ON c.id = v.id
+            ORDER BY v.created_at;
+            """);
+        command.Parameters.AddWithValue(batchSize);
+        command.Parameters.AddWithValue(leaseDuration);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        var workItems = new List<IndexingWorkItem>();
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            workItems.Add(new IndexingWorkItem(ReadMemory(reader), reader.GetInt32(12)));
+        }
+
+        return workItems;
+    }
+
+    public async Task CompleteAsync(Guid memoryId, int version, CancellationToken cancellationToken)
+    {
+        await using var command = dataSource.CreateCommand("""
+            UPDATE memory_versions
+            SET indexing_status = 'complete',
+                indexing_lease_until = NULL,
+                indexing_last_error = NULL
+            WHERE memory_id = $1 AND version = $2;
+            """);
+        command.Parameters.AddWithValue(memoryId);
+        command.Parameters.AddWithValue(version);
+        await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    public async Task RetryAsync(Guid memoryId, int version, DateTimeOffset nextAttemptAt, string error, CancellationToken cancellationToken)
+    {
+        await using var command = dataSource.CreateCommand("""
+            UPDATE memory_versions
+            SET indexing_status = 'pending',
+                indexing_next_attempt_at = $3,
+                indexing_lease_until = NULL,
+                indexing_last_error = $4
+            WHERE memory_id = $1 AND version = $2;
+            """);
+        command.Parameters.AddWithValue(memoryId);
+        command.Parameters.AddWithValue(version);
+        command.Parameters.AddWithValue(nextAttemptAt);
+        command.Parameters.AddWithValue(error);
+        await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
     public async Task<MemoryFeedbackResult> UpsertFeedbackAsync(Guid memoryId, int version, string actorId, MemoryFeedbackRequest request, CancellationToken cancellationToken)

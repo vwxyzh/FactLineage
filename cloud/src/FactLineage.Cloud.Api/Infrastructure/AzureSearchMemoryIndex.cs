@@ -79,9 +79,9 @@ public sealed class AzureSearchMemoryIndex : IMemorySearchIndex
             ["version"] = memory.Version,
             ["title"] = memory.Title,
             ["summary"] = memory.Summary,
-            ["contentText"] = memory.ContentText
+            ["contentText"] = memory.ContentText,
+            ["embedding"] = embedding.HasValue ? embedding.Value.ToArray() : null
         };
-        if (embedding.HasValue) document["embedding"] = embedding.Value.ToArray();
         await _searchClient.MergeOrUploadDocumentsAsync([document], cancellationToken: cancellationToken);
     }
 

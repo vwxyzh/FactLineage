@@ -30,4 +30,13 @@ public interface IMemorySearchIndex
     Task<IReadOnlyList<SearchHit>> SearchAsync(Guid projectId, string query, string? type, int limit, ReadOnlyMemory<float>? embedding, CancellationToken cancellationToken);
 }
 
+public interface IIndexingWorkStore
+{
+    Task<IReadOnlyList<IndexingWorkItem>> ClaimAsync(int batchSize, TimeSpan leaseDuration, CancellationToken cancellationToken);
+    Task CompleteAsync(Guid memoryId, int version, CancellationToken cancellationToken);
+    Task RetryAsync(Guid memoryId, int version, DateTimeOffset nextAttemptAt, string error, CancellationToken cancellationToken);
+}
+
+public sealed record IndexingWorkItem(MemoryRecord Memory, int Attempt);
+
 public sealed record SearchHit(Guid MemoryId, double Score);

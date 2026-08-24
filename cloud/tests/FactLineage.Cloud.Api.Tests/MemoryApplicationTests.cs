@@ -7,11 +7,12 @@ namespace FactLineage.Cloud.Api.Tests;
 public sealed class MemoryApplicationTests
 {
     [Fact]
-    public async Task Report_PersistsMemoryWhenSearchIndexingFails()
+    public async Task Report_PersistsMemoryWithoutCallingEmbeddingOrSearchIndex()
     {
         var repository = new FakeRepository();
         var search = new FakeSearchIndex { ThrowOnUpsert = true };
-        var application = new MemoryApplication(repository, search, new FakeEmbeddingService(), NullLogger<MemoryApplication>.Instance);
+        var embeddings = new FakeEmbeddingService();
+        var application = new MemoryApplication(repository, search, embeddings, NullLogger<MemoryApplication>.Instance);
 
         var result = await application.ReportAsync(
             repository.ProjectId,
@@ -21,6 +22,8 @@ public sealed class MemoryApplicationTests
 
         Assert.Equal("pending", result.IndexingStatus);
         Assert.Equal(result.Memory, await repository.GetMemoryAsync(result.Memory.MemoryId, CancellationToken.None));
+        Assert.Equal(0, embeddings.CallCount);
+        Assert.Equal(0, search.UpsertCallCount);
     }
 
     [Fact]
@@ -138,8 +141,13 @@ public sealed class MemoryApplicationTests
 
     private sealed class FakeEmbeddingService : IEmbeddingService
     {
-        public Task<ReadOnlyMemory<float>> CreateAsync(string text, CancellationToken cancellationToken) =>
-            Task.FromResult<ReadOnlyMemory<float>>(new float[] { 1, 0 });
+        public int CallCount { get; private set; }
+
+        public Task<ReadOnlyMemory<float>> CreateAsync(string text, CancellationToken cancellationToken)
+        {
+            CallCount++;
+            return Task.FromResult<ReadOnlyMemory<float>>(new float[] { 1, 0 });
+        }
     }
 
     private sealed class ThrowingEmbeddingService : IEmbeddingService
@@ -152,12 +160,16 @@ public sealed class MemoryApplicationTests
     {
         public bool ThrowOnUpsert { get; init; }
         public IReadOnlyList<SearchHit> SearchHits { get; init; } = [];
+        public int UpsertCallCount { get; private set; }
         public ReadOnlyMemory<float>? LastSearchEmbedding { get; private set; }
 
         public Task InitializeAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
-        public Task UpsertAsync(MemoryRecord memory, ReadOnlyMemory<float>? embedding, CancellationToken cancellationToken) =>
-            ThrowOnUpsert ? throw new InvalidOperationException("Index unavailable.") : Task.CompletedTask;
+        public Task UpsertAsync(MemoryRecord memory, ReadOnlyMemory<float>? embedding, CancellationToken cancellationToken)
+        {
+            UpsertCallCount++;
+            return ThrowOnUpsert ? throw new InvalidOperationException("Index unavailable.") : Task.CompletedTask;
+        }
 
         public Task<IReadOnlyList<SearchHit>> SearchAsync(Guid projectId, string query, string? type, int limit, ReadOnlyMemory<float>? embedding, CancellationToken cancellationToken)
         {

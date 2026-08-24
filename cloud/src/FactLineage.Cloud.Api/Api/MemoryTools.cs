@@ -34,7 +34,7 @@ public sealed class MemoryTools(MemoryApplication application, IHttpContextAcces
             cancellationToken);
 
     [McpServerTool(Name = "search_memories")]
-    [Description("Searches current memory versions within one project using keyword, vector, and semantic retrieval.")]
+    [Description("Searches current memory versions within one project using keyword, vector, and semantic retrieval. Scores are provider-specific relevance signals, not normalized quality ratings; a low score alone must not trigger irrelevant feedback.")]
     public Task<IReadOnlyList<MemorySearchResult>> SearchMemoriesAsync(
         [Description("Project identifier.")] Guid projectId,
         [Description("Natural-language search query.")] string query,
@@ -56,7 +56,7 @@ public sealed class MemoryTools(MemoryApplication application, IHttpContextAcces
         [Description("Memory identifier.")] Guid memoryId,
         [Description("Immutable memory version number.")] int version,
         [Description("useful or not_useful.")] string sentiment,
-        [Description("useful, incorrect, stale, irrelevant, or missing_evidence.")] string reason,
+        [Description("useful, incorrect, stale, irrelevant, or missing_evidence. Use irrelevant only after inspecting the result and confirming it does not match the search intent; never infer irrelevant from a low score alone, and do not rate an unused low-score result.")] string reason,
         [Description("Optional concise correction or context, up to 2000 characters.")] string? comment = null,
         [Description("Optional search query that produced the result, up to 2000 characters.")] string? searchQuery = null,
         CancellationToken cancellationToken = default) =>

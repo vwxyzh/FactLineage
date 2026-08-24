@@ -37,9 +37,8 @@ public sealed class MemoryApplication(
             AgentName = agentName
         };
         var contentText = CreateContentText(normalized.Title, normalized.Summary, normalized.Details, normalized.CodeReferences);
-        var embedding = await TryCreateEmbeddingAsync(contentText, cancellationToken);
         var memory = await repository.CreateMemoryAsync(projectId, normalized, contentText, actorId, cancellationToken);
-        return new MemoryWriteResult(memory, await TryIndexAsync(memory, embedding, cancellationToken));
+        return new MemoryWriteResult(memory, "pending");
     }
 
     public async Task<MemoryWriteResult> ReviseAsync(Guid memoryId, ReviseMemoryRequest request, string actorId, CancellationToken cancellationToken)
@@ -50,9 +49,8 @@ public sealed class MemoryApplication(
             ?? throw new DomainException("MEMORY_NOT_FOUND", $"Memory '{memoryId}' was not found.");
         var normalized = request with { Summary = request.Summary.Trim(), CreatedBy = agentName, AgentName = agentName };
         var contentText = CreateContentText(current.Title, normalized.Summary, normalized.Details, normalized.CodeReferences);
-        var embedding = await TryCreateEmbeddingAsync(contentText, cancellationToken);
         var memory = await repository.ReviseMemoryAsync(memoryId, normalized, contentText, actorId, cancellationToken);
-        return new MemoryWriteResult(memory, await TryIndexAsync(memory, embedding, cancellationToken));
+        return new MemoryWriteResult(memory, "pending");
     }
 
     public async Task<MemoryRecord> GetAsync(Guid memoryId, CancellationToken cancellationToken)

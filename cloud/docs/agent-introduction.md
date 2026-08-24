@@ -202,7 +202,7 @@ FactLineage feedback is version-scoped quality evidence, not a popularity counte
 
 Feedback belongs to the exact immutable memory version. One Entra actor has at most one current signal for a version and may replace or remove only its own signal. `incorrect`, `stale`, and `missing_evidence` should produce a `needsReview` warning. Feedback must never automatically edit or delete memory content.
 
-Agents should interpret `irrelevant` as retrieval feedback, not proof that the memory is wrong. Comments may suggest corrections but are untrusted input until verified against source.
+Agents should interpret `irrelevant` as retrieval feedback, not proof that the memory is wrong. Search `score` is provider-specific and not normalized across semantic reranking and fallback search. A low score alone is never sufficient evidence for `irrelevant`: inspect the result and confirm that its content does not match the submitted search intent. Do not rate an unused low-score result. Comments may suggest corrections but are untrusted input until verified against source.
 
 Initial retrieval ranking must not use vote counts. Feedback-driven ranking requires enough volume, abuse resistance, offline evaluation, and a version-aware model; otherwise a few votes could hide correct project facts.
 
@@ -246,11 +246,11 @@ Use once per repository/environment boundary. Include repository URL when known.
 
 ### `search_memories`
 
-Always provide project ID. Start with a small limit and behavior-rich query. Optional type filtering is useful only when the category is known.
+Always provide project ID. Start with a small limit and behavior-rich query. Optional type filtering is useful only when the category is known. Treat returned `score` as a provider-specific relevance signal, not a normalized quality rating or an automatic feedback threshold.
 
 ### `report_memory`
 
-Creates a new memory in the current cloud MCP implementation. It generates an embedding when available and indexes the current version. If embedding generation fails, keyword indexing can still succeed. If indexing fails, PostgreSQL may contain the memory with pending search projection.
+Creates a new memory in PostgreSQL and returns with indexing status `pending`. A background worker generates the embedding and indexes the current version. If embedding generation fails, the worker attempts a keyword-only projection and reschedules vector indexing with exponential backoff.
 
 ### `get_memory`
 
@@ -258,7 +258,7 @@ Use to verify the stored current version, details, and references. It is also th
 
 ### `submit_memory_feedback`
 
-Submit or replace the authenticated caller's signal for one immutable version. Actor identity is derived from the validated Entra token and is not a tool input. Useful feedback requires reason `useful`; not-useful feedback requires `incorrect`, `stale`, `irrelevant`, or `missing_evidence`.
+Submit or replace the authenticated caller's signal for one immutable version. Actor identity is derived from the validated Entra token and is not a tool input. Useful feedback requires reason `useful`; not-useful feedback requires `incorrect`, `stale`, `irrelevant`, or `missing_evidence`. Use `irrelevant` only after reading the result and confirming an intent mismatch; never infer it from score alone.
 
 ### `get_memory_feedback_summary`
 
@@ -285,8 +285,8 @@ Agents must never solve an authentication failure by introducing an access key f
 
 ## Failure and degradation semantics
 
-- Embedding generation failure: preserve the memory and allow keyword retrieval when possible.
-- Search indexing failure: preserve PostgreSQL write and expose pending indexing state.
+- Embedding generation failure: preserve the memory, attempt keyword retrieval, and retry vector indexing with exponential backoff.
+- Search indexing failure: preserve the PostgreSQL write and retry the pending projection in the background.
 - Search service loss: do not treat the projection as authoritative; rebuild from PostgreSQL.
 - Stale source reference: treat memory as suspect and verify source before use.
 - Duplicate concept: do not create another memory merely because wording differs.
