@@ -15,6 +15,8 @@ After configuration, VS Code dynamically exposes these tools:
 - `report_memory`
 - `search_memories`
 - `get_memory`
+- `revise_memory`
+- `delete_memory`
 - `submit_memory_feedback`
 - `get_memory_feedback_summary`
 
@@ -246,7 +248,7 @@ Then:
 {"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}
 ```
 
-Require server name `FactLineage.Cloud.Api` and all seven tools. Keep stdin open while waiting for replies; a one-shot pipeline can terminate the proxy too early.
+Require server name `FactLineage.Cloud.Api` and all nine tools. Keep stdin open while waiting for replies; a one-shot pipeline can terminate the proxy too early.
 
 ## 5. Register in the VS Code user profile
 
@@ -348,6 +350,6 @@ Configuration is complete only when:
 
 - Token acquisition succeeds without printing or persisting the token.
 - Launcher `initialize` and `tools/list` succeed.
-- VS Code dynamically exposes all seven tools.
+- VS Code dynamically exposes all nine tools.
 - A direct Code `list_projects` call succeeds.
 - A direct Code semantic search returns an expected memory.

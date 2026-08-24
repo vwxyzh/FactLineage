@@ -263,27 +263,34 @@ public sealed class PostgresMemoryRepository(NpgsqlDataSource dataSource) : IMem
         }
 
         var deletedAt = DateTimeOffset.UtcNow;
-        await using (var update = new NpgsqlCommand("""
+        await using (var memoryUpdate = new NpgsqlCommand("""
             UPDATE memories
             SET deleted_at = $2,
                 deleted_by_actor_id = $3,
                 deletion_reason = $4
             WHERE id = $1;
+            """, connection, transaction))
+        {
+            memoryUpdate.Parameters.AddWithValue(memoryId);
+            memoryUpdate.Parameters.AddWithValue(deletedAt);
+            memoryUpdate.Parameters.AddWithValue(actorId);
+            memoryUpdate.Parameters.AddWithValue((object?)reason ?? DBNull.Value);
+            await memoryUpdate.ExecuteNonQueryAsync(cancellationToken);
+        }
 
+        await using (var versionUpdate = new NpgsqlCommand("""
             UPDATE memory_versions
             SET indexing_status = 'delete_pending',
                 indexing_next_attempt_at = $2,
                 indexing_lease_until = NULL,
                 indexing_last_error = NULL
-            WHERE memory_id = $1 AND version = $5;
+            WHERE memory_id = $1 AND version = $3;
             """, connection, transaction))
         {
-            update.Parameters.AddWithValue(memoryId);
-            update.Parameters.AddWithValue(deletedAt);
-            update.Parameters.AddWithValue(actorId);
-            update.Parameters.AddWithValue((object?)reason ?? DBNull.Value);
-            update.Parameters.AddWithValue(version);
-            await update.ExecuteNonQueryAsync(cancellationToken);
+            versionUpdate.Parameters.AddWithValue(memoryId);
+            versionUpdate.Parameters.AddWithValue(deletedAt);
+            versionUpdate.Parameters.AddWithValue(version);
+            await versionUpdate.ExecuteNonQueryAsync(cancellationToken);
         }
 
         await transaction.CommitAsync(cancellationToken);
@@ -357,7 +364,9 @@ public sealed class PostgresMemoryRepository(NpgsqlDataSource dataSource) : IMem
 
     public async Task CompleteAsync(Guid memoryId, int version, IndexingWorkAction action, CancellationToken cancellationToken)
     {
-        await using var command = dataSource.CreateCommand("""
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        await using (var completedVersionUpdate = new NpgsqlCommand("""
             UPDATE memory_versions v
             SET indexing_status = 'complete',
                 indexing_lease_until = NULL,
@@ -368,7 +377,15 @@ public sealed class PostgresMemoryRepository(NpgsqlDataSource dataSource) : IMem
                 AND m.current_version = v.version
                 AND (($3 = 'upsert' AND m.deleted_at IS NULL)
                     OR ($3 = 'delete' AND m.deleted_at IS NOT NULL));
+            """, connection, transaction))
+        {
+            completedVersionUpdate.Parameters.AddWithValue(memoryId);
+            completedVersionUpdate.Parameters.AddWithValue(version);
+            completedVersionUpdate.Parameters.AddWithValue(action == IndexingWorkAction.Delete ? "delete" : "upsert");
+            await completedVersionUpdate.ExecuteNonQueryAsync(cancellationToken);
+        }
 
+        await using (var currentVersionUpdate = new NpgsqlCommand("""
               UPDATE memory_versions current_version
               SET indexing_status = CASE WHEN m.deleted_at IS NULL THEN 'pending' ELSE 'delete_pending' END,
                  indexing_next_attempt_at = NOW(),
@@ -380,16 +397,22 @@ public sealed class PostgresMemoryRepository(NpgsqlDataSource dataSource) : IMem
                     AND current_version.indexing_status = 'complete'
                 AND (m.current_version <> $2
                     OR ($3 = 'upsert' AND m.deleted_at IS NOT NULL));
-            """);
-        command.Parameters.AddWithValue(memoryId);
-        command.Parameters.AddWithValue(version);
-        command.Parameters.AddWithValue(action == IndexingWorkAction.Delete ? "delete" : "upsert");
-        await command.ExecuteNonQueryAsync(cancellationToken);
+            """, connection, transaction))
+        {
+            currentVersionUpdate.Parameters.AddWithValue(memoryId);
+            currentVersionUpdate.Parameters.AddWithValue(version);
+            currentVersionUpdate.Parameters.AddWithValue(action == IndexingWorkAction.Delete ? "delete" : "upsert");
+            await currentVersionUpdate.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        await transaction.CommitAsync(cancellationToken);
     }
 
     public async Task RetryAsync(Guid memoryId, int version, DateTimeOffset nextAttemptAt, string error, CancellationToken cancellationToken)
     {
-        await using var command = dataSource.CreateCommand("""
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        await using (var retriedVersionUpdate = new NpgsqlCommand("""
             UPDATE memory_versions v
             SET indexing_status = CASE WHEN m.deleted_at IS NULL THEN 'pending' ELSE 'delete_pending' END,
                 indexing_next_attempt_at = $3,
@@ -397,7 +420,16 @@ public sealed class PostgresMemoryRepository(NpgsqlDataSource dataSource) : IMem
                 indexing_last_error = $4
             FROM memories m
             WHERE v.memory_id = $1 AND v.version = $2 AND m.id = v.memory_id;
+            """, connection, transaction))
+        {
+            retriedVersionUpdate.Parameters.AddWithValue(memoryId);
+            retriedVersionUpdate.Parameters.AddWithValue(version);
+            retriedVersionUpdate.Parameters.AddWithValue(nextAttemptAt);
+            retriedVersionUpdate.Parameters.AddWithValue(error);
+            await retriedVersionUpdate.ExecuteNonQueryAsync(cancellationToken);
+        }
 
+        await using (var currentVersionUpdate = new NpgsqlCommand("""
                         UPDATE memory_versions current_version
                         SET indexing_status = CASE WHEN m.deleted_at IS NULL THEN 'pending' ELSE 'delete_pending' END,
                                 indexing_next_attempt_at = LEAST(current_version.indexing_next_attempt_at, $3),
@@ -408,12 +440,15 @@ public sealed class PostgresMemoryRepository(NpgsqlDataSource dataSource) : IMem
                             AND current_version.version = m.current_version
                               AND current_version.indexing_status = 'complete'
                             AND (m.current_version <> $2 OR m.deleted_at IS NOT NULL);
-            """);
-        command.Parameters.AddWithValue(memoryId);
-        command.Parameters.AddWithValue(version);
-        command.Parameters.AddWithValue(nextAttemptAt);
-        command.Parameters.AddWithValue(error);
-        await command.ExecuteNonQueryAsync(cancellationToken);
+            """, connection, transaction))
+        {
+            currentVersionUpdate.Parameters.AddWithValue(memoryId);
+            currentVersionUpdate.Parameters.AddWithValue(version);
+            currentVersionUpdate.Parameters.AddWithValue(nextAttemptAt);
+            await currentVersionUpdate.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        await transaction.CommitAsync(cancellationToken);
     }
 
     public async Task<MemoryFeedbackResult> UpsertFeedbackAsync(Guid memoryId, int version, string actorId, MemoryFeedbackRequest request, CancellationToken cancellationToken)
