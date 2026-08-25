@@ -96,6 +96,15 @@ public sealed record MemoryFeedbackResult(
 
 public sealed record MemorySearchResult(MemoryRecord Memory, double Score, MemoryFeedbackSummary FeedbackSummary);
 
+public sealed record MemoryTitleMatch(
+    Guid MemoryId,
+    Guid ProjectId,
+    string Type,
+    string Title,
+    int Version,
+    string Summary,
+    DateTimeOffset CreatedAt);
+
 public sealed record ReindexResult(int Scanned, int Indexed, int Pending);
 
 public sealed class DomainException(string code, string message) : Exception(message)

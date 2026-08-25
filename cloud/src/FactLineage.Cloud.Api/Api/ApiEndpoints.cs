@@ -24,6 +24,8 @@ public static class ApiEndpoints
             Results.Ok(await application.ReviseAsync(memoryId, request, ActorIdentity.FromClaims(user), cancellationToken)));
         api.MapGet("/memories/{memoryId:guid}", async (Guid memoryId, MemoryApplication application, CancellationToken cancellationToken) =>
             Results.Ok(await application.GetAsync(memoryId, cancellationToken)));
+        api.MapGet("/projects/{projectId:guid}/memories/by-title", async (Guid projectId, string title, MemoryApplication application, CancellationToken cancellationToken) =>
+            Results.Ok(await application.FindByTitleAsync(projectId, title, cancellationToken)));
         api.MapDelete("/memories/{memoryId:guid}", async (Guid memoryId, string? reason, ClaimsPrincipal user, MemoryApplication application, CancellationToken cancellationToken) =>
             Results.Ok(await application.DeleteAsync(memoryId, ActorIdentity.FromClaims(user), reason, cancellationToken)));
         api.MapPost("/projects/{projectId:guid}/search", async (Guid projectId, SearchMemoriesRequest request, MemoryApplication application, CancellationToken cancellationToken) =>

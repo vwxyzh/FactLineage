@@ -24,6 +24,19 @@ public sealed class MemoryToolsMetadataTests
     }
 
     [Fact]
+    public void FindByTitleDescription_StatesDuplicateCheckSemantics()
+    {
+        var findByTitle = typeof(MemoryTools).GetMethod(nameof(MemoryTools.FindMemoriesByTitleAsync))!;
+
+        var description = findByTitle.GetCustomAttribute<DescriptionAttribute>()!.Description;
+
+        Assert.Contains("one project", description, StringComparison.Ordinal);
+        Assert.Contains("exactly matches", description, StringComparison.Ordinal);
+        Assert.Contains("ignoring case", description, StringComparison.Ordinal);
+        Assert.Contains("detect duplicates", description, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void DeleteDescription_StatesAuthorizationBoundary()
     {
         var delete = typeof(MemoryTools).GetMethod(nameof(MemoryTools.DeleteMemoryAsync))!;

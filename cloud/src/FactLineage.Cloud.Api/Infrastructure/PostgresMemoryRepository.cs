@@ -92,6 +92,9 @@ public sealed class PostgresMemoryRepository(NpgsqlDataSource dataSource) : IMem
                 UNIQUE(memory_version_id, actor_id)
             );
             CREATE INDEX IF NOT EXISTS ix_memories_project_type ON memories(project_id, type);
+            CREATE INDEX IF NOT EXISTS ix_memories_project_normalized_title
+                ON memories(project_id, lower(btrim(title)))
+                WHERE deleted_at IS NULL;
             CREATE INDEX IF NOT EXISTS ix_project_members_actor ON project_members(actor_id);
             CREATE INDEX IF NOT EXISTS ix_memory_feedback_version_reason ON memory_feedback(memory_version_id, reason);
             CREATE INDEX IF NOT EXISTS ix_memory_versions_pending_indexing
@@ -221,6 +224,36 @@ public sealed class PostgresMemoryRepository(NpgsqlDataSource dataSource) : IMem
     {
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         await IncrementActivityCounterAsync(connection, null, projectId, occurredAt, ProjectActivityMetric.Searches, cancellationToken);
+    }
+
+    public async Task<IReadOnlyList<MemoryTitleMatch>> FindMemoriesByTitleAsync(Guid projectId, string title, CancellationToken cancellationToken)
+    {
+        await using var command = dataSource.CreateCommand("""
+            SELECT m.id, m.project_id, m.type, m.title, v.version, v.summary, v.created_at
+            FROM memories m
+            JOIN memory_versions v ON v.memory_id = m.id AND v.version = m.current_version
+            WHERE m.project_id = $1
+              AND lower(btrim(m.title)) = lower($2)
+              AND m.deleted_at IS NULL
+            ORDER BY m.created_at, m.id;
+            """);
+        command.Parameters.AddWithValue(projectId);
+        command.Parameters.AddWithValue(title);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        var matches = new List<MemoryTitleMatch>();
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            matches.Add(new MemoryTitleMatch(
+                reader.GetGuid(0),
+                reader.GetGuid(1),
+                reader.GetString(2),
+                reader.GetString(3),
+                reader.GetInt32(4),
+                reader.GetString(5),
+                reader.GetFieldValue<DateTimeOffset>(6)));
+        }
+
+        return matches;
     }
 
     public async Task<MemoryRecord> CreateMemoryAsync(Guid projectId, ReportMemoryRequest request, string contentText, string actorId, CancellationToken cancellationToken)

@@ -11,8 +11,11 @@ Use MCP for FactLineage business operations. Do not write directly to PostgreSQL
 | `create_project` | Create project scope | unique name, optional repository URL |
 | `list_projects` | Discover project IDs | none |
 | `report_memory` | Store immutable memory and search projection | project ID, type, title, summary, details, references, agent display name |
+| `find_memories_by_title` | Find active exact-title matches before reporting | project ID, title |
 | `search_memories` | Hybrid semantic search in one project | project ID, query, optional type, limit |
 | `get_memory` | Read current memory and references | memory ID |
+| `revise_memory` | Append an immutable version | memory ID, revision |
+| `delete_memory` | Soft-delete an authorized memory | memory ID, optional reason |
 | `submit_memory_feedback` | Submit or replace the caller's version-level quality signal | memory ID, version, sentiment, reason, optional comment/query |
 | `get_memory_feedback_summary` | Read aggregate reasons and review state | memory ID, version |
 
@@ -55,7 +58,7 @@ Use a persistent process; a one-shot pipeline may close stdin before the proxy r
 2. `notifications/initialized`.
 3. `tools/list`.
 
-Require server `FactLineage.Cloud.Api` and all seven tools.
+Require server `FactLineage.Cloud.Api` and all ten tools.
 
 ## Project bootstrap
 
@@ -132,6 +135,8 @@ Search `score` is a provider-specific relevance signal, not a normalized quality
 `incorrect`, `stale`, and `missing_evidence` contribute to `needsReview`. Comments are suggestions until source verification. Feedback does not edit memory content, delete versions, or change search score. Use HTTP DELETE when the caller must remove its own current feedback.
 
 ## Upload verification
+
+Before `report_memory`, call `find_memories_by_title` with the intended title. Matching is project-scoped, trims the requested title, ignores case, and excludes soft-deleted memories. If matches exist, inspect and revise or reuse the appropriate memory instead of creating a wording-only duplicate.
 
 After each `report_memory`:
 

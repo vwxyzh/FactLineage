@@ -86,6 +86,46 @@ public sealed class MemoryApplicationTests
     }
 
     [Fact]
+    public async Task FindByTitle_TrimsAndReturnsAllCaseInsensitiveMatches()
+    {
+        var repository = new FakeRepository();
+        var first = await repository.CreateMemoryAsync(
+            repository.ProjectId,
+            new ReportMemoryRequest("feature", "Login Flow", "First.", null, [], AgentName: "test"),
+            "Login Flow First",
+            "tenant:actor",
+            CancellationToken.None);
+        var second = await repository.CreateMemoryAsync(
+            repository.ProjectId,
+            new ReportMemoryRequest("decision", "login flow", "Second.", null, [], AgentName: "test"),
+            "login flow Second",
+            "tenant:actor",
+            CancellationToken.None);
+        var application = new MemoryApplication(repository, new FakeSearchIndex(), new FakeEmbeddingService(), CreateGlobalAdministrators(), NullLogger<MemoryApplication>.Instance);
+
+        var matches = await application.FindByTitleAsync(repository.ProjectId, "  LOGIN FLOW  ", CancellationToken.None);
+
+        Assert.Equal(2, matches.Count);
+        Assert.Contains(matches, match => match.MemoryId == first.MemoryId);
+        Assert.Contains(matches, match => match.MemoryId == second.MemoryId);
+        Assert.Equal("LOGIN FLOW", repository.LastTitleQuery);
+        Assert.Equal(1, repository.SearchCount);
+    }
+
+    [Fact]
+    public async Task FindByTitle_RejectsEmptyTitle()
+    {
+        var repository = new FakeRepository();
+        var application = new MemoryApplication(repository, new FakeSearchIndex(), new FakeEmbeddingService(), CreateGlobalAdministrators(), NullLogger<MemoryApplication>.Instance);
+
+        var exception = await Assert.ThrowsAsync<DomainException>(() =>
+            application.FindByTitleAsync(repository.ProjectId, "  ", CancellationToken.None));
+
+        Assert.Equal("INVALID_MEMORY_TITLE", exception.Code);
+        Assert.Equal(0, repository.SearchCount);
+    }
+
+    [Fact]
     public async Task GetProjectActivitySummary_UsesRequestedWindow()
     {
         var repository = new FakeRepository();
@@ -351,6 +391,7 @@ public sealed class MemoryApplicationTests
         public int SearchCount { get; private set; }
         public DateTimeOffset? LastActivityFrom { get; private set; }
         public DateTimeOffset? LastActivityTo { get; private set; }
+        public string? LastTitleQuery { get; private set; }
 
         public Task InitializeAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
@@ -377,6 +418,24 @@ public sealed class MemoryApplicationTests
             return ThrowOnSearchCount
                 ? Task.FromException(new InvalidOperationException("Activity counter unavailable."))
                 : Task.CompletedTask;
+        }
+
+        public Task<IReadOnlyList<MemoryTitleMatch>> FindMemoriesByTitleAsync(Guid projectId, string title, CancellationToken cancellationToken)
+        {
+            LastTitleQuery = title;
+            return Task.FromResult<IReadOnlyList<MemoryTitleMatch>>(_memories.Values
+                .Where(memory => memory.ProjectId == projectId && string.Equals(memory.Title.Trim(), title, StringComparison.OrdinalIgnoreCase))
+                .OrderBy(memory => memory.CreatedAt)
+                .ThenBy(memory => memory.MemoryId)
+                .Select(memory => new MemoryTitleMatch(
+                    memory.MemoryId,
+                    memory.ProjectId,
+                    memory.Type,
+                    memory.Title,
+                    memory.Version,
+                    memory.Summary,
+                    memory.CreatedAt))
+                .ToList());
         }
 
         public Task<MemoryRecord> CreateMemoryAsync(Guid projectId, ReportMemoryRequest request, string contentText, string actorId, CancellationToken cancellationToken)

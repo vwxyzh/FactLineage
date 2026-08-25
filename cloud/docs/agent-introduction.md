@@ -248,6 +248,10 @@ Use once per repository/environment boundary. Include repository URL when known.
 
 Always provide project ID. Start with a small limit and behavior-rich query. Optional type filtering is useful only when the category is known. Treat returned `score` as a provider-specific relevance signal, not a normalized quality rating or an automatic feedback threshold.
 
+### `find_memories_by_title`
+
+Use as the deterministic duplicate check before `report_memory`. It returns all active memories in the project whose trimmed title exactly matches, ignoring case. An empty result means there is no exact title match, not that no semantically similar memory exists.
+
 ### `report_memory`
 
 Creates a new memory in PostgreSQL and returns with indexing status `pending`. A background worker generates the embedding and indexes the current version. If embedding generation fails, the worker attempts a keyword-only projection and reschedules vector indexing with exponential backoff.

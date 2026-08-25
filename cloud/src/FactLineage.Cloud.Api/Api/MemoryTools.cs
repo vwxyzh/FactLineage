@@ -46,6 +46,14 @@ public sealed class MemoryTools(MemoryApplication application, IHttpContextAcces
         CancellationToken cancellationToken = default) =>
         application.SearchAsync(projectId, query, type, limit, cancellationToken);
 
+    [McpServerTool(Name = "find_memories_by_title")]
+    [Description("Finds active memories in one project whose trimmed title exactly matches the requested title, ignoring case. Use this before reporting a memory to detect duplicates; an empty result means no exact title match.")]
+    public Task<IReadOnlyList<MemoryTitleMatch>> FindMemoriesByTitleAsync(
+        [Description("Project identifier.")] Guid projectId,
+        [Description("Exact memory title to match after trimming, ignoring case.")] string title,
+        CancellationToken cancellationToken = default) =>
+        application.FindByTitleAsync(projectId, title, cancellationToken);
+
     [McpServerTool(Name = "get_memory")]
     [Description("Gets the current immutable version of a memory and its code references.")]
     public Task<MemoryRecord> GetMemoryAsync(

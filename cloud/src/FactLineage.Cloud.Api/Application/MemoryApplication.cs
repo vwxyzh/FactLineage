@@ -102,6 +102,18 @@ public sealed class MemoryApplication(
         return memory with { FeedbackSummary = feedbackSummary };
     }
 
+    public async Task<IReadOnlyList<MemoryTitleMatch>> FindByTitleAsync(Guid projectId, string title, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(title))
+        {
+            throw new DomainException("INVALID_MEMORY_TITLE", "Memory title is required.");
+        }
+
+        var matches = await repository.FindMemoriesByTitleAsync(projectId, title.Trim(), cancellationToken);
+        await TryIncrementSearchCountAsync(projectId, cancellationToken);
+        return matches;
+    }
+
     public async Task<IReadOnlyList<MemorySearchResult>> SearchAsync(Guid projectId, string query, string? type, int limit, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(query))
@@ -123,6 +135,13 @@ public sealed class MemoryApplication(
             .Where(hit => memoryById.ContainsKey(hit.MemoryId))
             .Select(hit => new MemorySearchResult(memoryById[hit.MemoryId], hit.Score, feedbackByMemoryId[hit.MemoryId]))
             .ToList();
+        await TryIncrementSearchCountAsync(projectId, cancellationToken);
+
+        return results;
+    }
+
+    private async Task TryIncrementSearchCountAsync(Guid projectId, CancellationToken cancellationToken)
+    {
         try
         {
             await repository.IncrementSearchCountAsync(projectId, DateTimeOffset.UtcNow, cancellationToken);
@@ -131,8 +150,6 @@ public sealed class MemoryApplication(
         {
             logger.LogWarning(exception, "Failed to record search activity for project {ProjectId}.", projectId);
         }
-
-        return results;
     }
 
     public Task<MemoryFeedbackResult> SubmitFeedbackAsync(Guid memoryId, int version, string actorId, MemoryFeedbackRequest request, CancellationToken cancellationToken)

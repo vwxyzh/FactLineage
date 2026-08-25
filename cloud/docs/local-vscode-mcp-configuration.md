@@ -13,6 +13,7 @@ After configuration, VS Code dynamically exposes these tools:
 - `create_project`
 - `list_projects`
 - `report_memory`
+- `find_memories_by_title`
 - `search_memories`
 - `get_memory`
 - `revise_memory`
@@ -296,14 +297,16 @@ For an agent session, search the dynamic tool registry for exact tool names. A s
 
 ```text
 mcp_factlineage_cloud_a_list_projects
+mcp_factlineage_cloud_a_find_memories_by_title
 mcp_factlineage_cloud_a_search_memories
 ```
 
 Direct verification sequence:
 
 1. Call `list_projects`; require a JSON project list.
-2. Call `search_memories` with a known project ID and behavior-language query.
-3. Confirm the expected memory title and ID.
+2. Call `find_memories_by_title` with a known project ID and exact title.
+3. Call `search_memories` with the same project ID and a behavior-language query.
+4. Confirm the expected memory title and ID.
 
 This proves Code is invoking the configured MCP directly. Do not start `start-mcp.ps1` manually for normal usage; VS Code starts it as needed.
 
