@@ -11,6 +11,7 @@ public interface IMemoryRepository
 {
     Task InitializeAsync(CancellationToken cancellationToken);
     Task<ProjectRecord> CreateProjectAsync(CreateProjectRequest request, string actorId, CancellationToken cancellationToken);
+    Task<ProjectDeletionResult> DeleteProjectAsync(Guid projectId, string actorId, CancellationToken cancellationToken);
     Task<IReadOnlyList<ProjectRecord>> ListProjectsAsync(CancellationToken cancellationToken);
     Task<IReadOnlyList<ProjectActivitySummary>> GetProjectActivitySummaryAsync(DateTimeOffset from, DateTimeOffset to, CancellationToken cancellationToken);
     Task<IReadOnlyList<MemoryTitleMatch>> FindMemoriesByTitleAsync(Guid projectId, string title, CancellationToken cancellationToken);

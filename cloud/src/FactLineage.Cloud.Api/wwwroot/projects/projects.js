@@ -4,6 +4,13 @@
   const elements = {
     accountLabel: document.querySelector("#account-label"),
     authPanel: document.querySelector("#auth-panel"),
+    cancelProjectDelete: document.querySelector("#cancel-project-delete"),
+    confirmProjectDelete: document.querySelector("#confirm-project-delete"),
+    deleteProjectConfirmation: document.querySelector("#delete-project-confirmation"),
+    deleteProjectDialog: document.querySelector("#delete-project-dialog"),
+    deleteProjectError: document.querySelector("#delete-project-error"),
+    deleteProjectForm: document.querySelector("#delete-project-form"),
+    deleteProjectName: document.querySelector("#delete-project-name"),
     emptyState: document.querySelector("#empty-state"),
     errorMessage: document.querySelector("#error-message"),
     errorPanel: document.querySelector("#error-panel"),
@@ -22,7 +29,9 @@
   };
 
   let authClient;
+  let canDeleteProjects = false;
   let discovery;
+  let projectPendingDeletion;
   let projects = [];
   const numberFormatter = new Intl.NumberFormat();
 
@@ -93,6 +102,52 @@
     }, 1600);
   }
 
+  function openDeleteDialog(project) {
+    projectPendingDeletion = project;
+    elements.deleteProjectName.textContent = project.name;
+    elements.deleteProjectConfirmation.value = "";
+    elements.deleteProjectError.hidden = true;
+    elements.confirmProjectDelete.disabled = true;
+    elements.deleteProjectDialog.showModal();
+    elements.deleteProjectConfirmation.focus();
+  }
+
+  function closeDeleteDialog() {
+    elements.deleteProjectDialog.close();
+    projectPendingDeletion = null;
+  }
+
+  async function deleteProject() {
+    if (!projectPendingDeletion || elements.deleteProjectConfirmation.value !== projectPendingDeletion.name) return;
+    setBusy(elements.confirmProjectDelete, true);
+    elements.deleteProjectError.hidden = true;
+    try {
+      const token = await acquireAccessToken();
+      if (!token) return;
+      const response = await fetch(`/v1/projects/${encodeURIComponent(projectPendingDeletion.id)}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      if (!response.ok) {
+        const problem = await response.json().catch(() => null);
+        throw new Error(problem?.title || `Project deletion failed with status ${response.status}.`);
+      }
+
+      const deletedProjectId = projectPendingDeletion.id;
+      const pending = response.status === 202;
+      closeDeleteDialog();
+      projects = projects.filter((project) => project.id !== deletedProjectId);
+      elements.projectCount.textContent = String(projects.length);
+      renderProjects();
+      setState(pending ? "Deletion queued" : "Project deleted", "ready");
+    } catch (error) {
+      elements.deleteProjectError.textContent = error?.message || "The project could not be deleted.";
+      elements.deleteProjectError.hidden = false;
+    } finally {
+      setBusy(elements.confirmProjectDelete, false);
+    }
+  }
+
   function renderProjects() {
     const filter = elements.filter.value.trim().toLocaleLowerCase();
     const visible = projects.filter((project) =>
@@ -108,6 +163,12 @@
       copyButton.title = `Copy ${project.name} project ID`;
       copyButton.setAttribute("aria-label", `Copy ${project.name} project ID`);
       copyButton.addEventListener("click", () => copyProjectId(copyButton, project).catch(showError));
+      const deleteButton = row.querySelector(".delete-project");
+      if (canDeleteProjects) {
+        deleteButton.hidden = false;
+        deleteButton.setAttribute("aria-label", `Delete ${project.name}`);
+        deleteButton.addEventListener("click", () => openDeleteDialog(project));
+      }
       row.querySelector(".total-memories").textContent = numberFormatter.format(project.totalMemories);
       row.querySelector(".memories-reported").textContent = numberFormatter.format(project.memoriesReported);
       row.querySelector(".memories-revised").textContent = numberFormatter.format(project.memoriesRevised);
@@ -174,6 +235,7 @@
     if (!response.ok) throw new Error(`Project request failed with status ${response.status}.`);
 
     const activity = await response.json();
+    canDeleteProjects = activity.canDeleteProjects === true;
     projects = activity.projects.map((summary) => ({
       ...summary.project,
       totalMemories: summary.totalMemories,
@@ -232,6 +294,17 @@
   }
 
   elements.filter.addEventListener("input", renderProjects);
+  elements.deleteProjectConfirmation.addEventListener("input", () => {
+    elements.confirmProjectDelete.disabled = elements.deleteProjectConfirmation.value !== projectPendingDeletion?.name;
+  });
+  elements.deleteProjectForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+    deleteProject();
+  });
+  elements.cancelProjectDelete.addEventListener("click", closeDeleteDialog);
+  elements.deleteProjectDialog.addEventListener("close", () => {
+    projectPendingDeletion = null;
+  });
   for (const option of elements.windowOptions) {
     option.addEventListener("change", () => loadProjects().catch(showError));
   }

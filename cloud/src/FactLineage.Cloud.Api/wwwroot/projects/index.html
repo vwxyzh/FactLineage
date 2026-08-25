@@ -99,6 +99,23 @@
     </section>
   </main>
 
+  <dialog id="delete-project-dialog" class="delete-dialog" aria-labelledby="delete-project-title">
+    <form id="delete-project-form">
+      <p class="eyebrow">Permanent action</p>
+      <h2 id="delete-project-title">Delete project</h2>
+      <p>Deleting <strong id="delete-project-name"></strong> removes all of its memories, versions, feedback, and activity counts.</p>
+      <label class="delete-confirmation" for="delete-project-confirmation">
+        <span>Type the project name to confirm</span>
+        <input id="delete-project-confirmation" type="text" autocomplete="off" required>
+      </label>
+      <p id="delete-project-error" class="delete-error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button id="cancel-project-delete" class="button quiet" type="button">Cancel</button>
+        <button id="confirm-project-delete" class="button danger" type="submit" disabled>Delete project</button>
+      </div>
+    </form>
+  </dialog>
+
   <template id="project-row-template">
     <tr>
       <td data-cell="Project">
@@ -107,6 +124,7 @@
           <button class="copy-project-id" type="button" title="Copy project ID" aria-label="Copy project ID">
             <span class="copy-icon" aria-hidden="true"></span>
           </button>
+          <button class="delete-project" type="button" hidden>Delete</button>
         </span>
       </td>
       <td data-cell="Repository" class="repository-cell">

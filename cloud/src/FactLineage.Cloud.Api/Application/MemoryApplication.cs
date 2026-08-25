@@ -30,7 +30,7 @@ public sealed class MemoryApplication(
     public Task<IReadOnlyList<ProjectRecord>> ListProjectsAsync(CancellationToken cancellationToken) =>
         repository.ListProjectsAsync(cancellationToken);
 
-    public async Task<ProjectActivitySummaryResponse> GetProjectActivitySummaryAsync(int hours, CancellationToken cancellationToken)
+    public async Task<ProjectActivitySummaryResponse> GetProjectActivitySummaryAsync(int hours, string actorId, CancellationToken cancellationToken)
     {
         if (hours is < 1 or > 8760)
         {
@@ -40,7 +40,17 @@ public sealed class MemoryApplication(
         var to = DateTimeOffset.UtcNow;
         var from = to.AddHours(-hours);
         var projects = await repository.GetProjectActivitySummaryAsync(from, to, cancellationToken);
-        return new ProjectActivitySummaryResponse(from, to, projects);
+        return new ProjectActivitySummaryResponse(from, to, globalAdministrators.IsAdministrator(actorId), projects);
+    }
+
+    public Task<ProjectDeletionResult> DeleteProjectAsync(Guid projectId, string actorId, CancellationToken cancellationToken)
+    {
+        if (!globalAdministrators.IsAdministrator(actorId))
+        {
+            throw new DomainException("PROJECT_DELETE_FORBIDDEN", "Only a configured global FactLineage administrator can delete a project.");
+        }
+
+        return repository.DeleteProjectAsync(projectId, actorId, cancellationToken);
     }
 
     public async Task<MemoryWriteResult> ReportAsync(Guid projectId, ReportMemoryRequest request, string actorId, CancellationToken cancellationToken)

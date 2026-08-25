@@ -22,8 +22,12 @@ public sealed class PostgresMemoryRepository(NpgsqlDataSource dataSource) : IMem
                 id UUID PRIMARY KEY,
                 name TEXT NOT NULL UNIQUE,
                 repository_url TEXT NULL,
-                created_at TIMESTAMPTZ NOT NULL
+                created_at TIMESTAMPTZ NOT NULL,
+                deletion_requested_at TIMESTAMPTZ NULL,
+                deletion_requested_by_actor_id TEXT NULL
             );
+            ALTER TABLE projects ADD COLUMN IF NOT EXISTS deletion_requested_at TIMESTAMPTZ NULL;
+            ALTER TABLE projects ADD COLUMN IF NOT EXISTS deletion_requested_by_actor_id TEXT NULL;
             CREATE TABLE IF NOT EXISTS project_members (
                 project_id UUID NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
                 actor_id TEXT NOT NULL,
@@ -168,7 +172,7 @@ public sealed class PostgresMemoryRepository(NpgsqlDataSource dataSource) : IMem
 
     public async Task<IReadOnlyList<ProjectRecord>> ListProjectsAsync(CancellationToken cancellationToken)
     {
-        await using var command = dataSource.CreateCommand("SELECT id, name, repository_url, created_at FROM projects ORDER BY name;");
+        await using var command = dataSource.CreateCommand("SELECT id, name, repository_url, created_at FROM projects WHERE deletion_requested_at IS NULL ORDER BY name;");
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         var projects = new List<ProjectRecord>();
         while (await reader.ReadAsync(cancellationToken))
@@ -183,6 +187,91 @@ public sealed class PostgresMemoryRepository(NpgsqlDataSource dataSource) : IMem
         return projects;
     }
 
+    public async Task<ProjectDeletionResult> DeleteProjectAsync(Guid projectId, string actorId, CancellationToken cancellationToken)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        DateTimeOffset requestedAt;
+        string requestedByActorId;
+        bool deletionAlreadyRequested;
+        await using (var read = new NpgsqlCommand("""
+            SELECT deletion_requested_at, deletion_requested_by_actor_id
+            FROM projects
+            WHERE id = $1
+            FOR UPDATE;
+            """, connection, transaction))
+        {
+            read.Parameters.AddWithValue(projectId);
+            await using var reader = await read.ExecuteReaderAsync(cancellationToken);
+            if (!await reader.ReadAsync(cancellationToken))
+            {
+                throw new DomainException("PROJECT_NOT_FOUND", $"Project '{projectId}' was not found.");
+            }
+
+            deletionAlreadyRequested = !reader.IsDBNull(0);
+            requestedAt = deletionAlreadyRequested ? reader.GetFieldValue<DateTimeOffset>(0) : DateTimeOffset.UtcNow;
+            requestedByActorId = reader.IsDBNull(1) ? actorId : reader.GetString(1);
+        }
+
+        await using (var projectUpdate = new NpgsqlCommand("""
+            UPDATE projects
+            SET deletion_requested_at = COALESCE(deletion_requested_at, $2),
+                deletion_requested_by_actor_id = COALESCE(deletion_requested_by_actor_id, $3)
+            WHERE id = $1;
+            """, connection, transaction))
+        {
+            projectUpdate.Parameters.AddWithValue(projectId);
+            projectUpdate.Parameters.AddWithValue(requestedAt);
+            projectUpdate.Parameters.AddWithValue(requestedByActorId);
+            await projectUpdate.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        await using (var memoryUpdate = new NpgsqlCommand("""
+            UPDATE memories
+            SET deleted_at = COALESCE(deleted_at, $2),
+                deleted_by_actor_id = COALESCE(deleted_by_actor_id, $3),
+                deletion_reason = COALESCE(deletion_reason, 'Project deletion')
+            WHERE project_id = $1;
+            """, connection, transaction))
+        {
+            memoryUpdate.Parameters.AddWithValue(projectId);
+            memoryUpdate.Parameters.AddWithValue(requestedAt);
+            memoryUpdate.Parameters.AddWithValue(requestedByActorId);
+            await memoryUpdate.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        int memoriesPending;
+        await using (var versionUpdate = new NpgsqlCommand("""
+            UPDATE memory_versions v
+            SET indexing_status = 'delete_pending',
+                indexing_next_attempt_at = $2,
+                indexing_lease_until = NULL,
+                indexing_last_error = NULL
+            FROM memories m
+            WHERE m.project_id = $1
+              AND v.memory_id = m.id
+                            AND v.version = m.current_version
+                            AND ($3 = FALSE OR v.indexing_status <> 'complete');
+            """, connection, transaction))
+        {
+            versionUpdate.Parameters.AddWithValue(projectId);
+            versionUpdate.Parameters.AddWithValue(requestedAt);
+                        versionUpdate.Parameters.AddWithValue(deletionAlreadyRequested);
+            memoriesPending = await versionUpdate.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        var status = memoriesPending == 0 ? "complete" : "pending";
+        if (memoriesPending == 0)
+        {
+            await using var delete = new NpgsqlCommand("DELETE FROM projects WHERE id = $1;", connection, transaction);
+            delete.Parameters.AddWithValue(projectId);
+            await delete.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        await transaction.CommitAsync(cancellationToken);
+        return new ProjectDeletionResult(projectId, requestedAt, requestedByActorId, memoriesPending, status);
+    }
+
     public async Task<IReadOnlyList<ProjectActivitySummary>> GetProjectActivitySummaryAsync(DateTimeOffset from, DateTimeOffset to, CancellationToken cancellationToken)
     {
         await using var command = dataSource.CreateCommand("""
@@ -195,6 +284,7 @@ public sealed class PostgresMemoryRepository(NpgsqlDataSource dataSource) : IMem
             FROM projects p
             LEFT JOIN project_activity_counters c
               ON c.project_id = p.id AND c.bucket_start >= $1 AND c.bucket_start < $2
+                        WHERE p.deletion_requested_at IS NULL
             GROUP BY p.id, p.name, p.repository_url, p.created_at
             ORDER BY p.name;
             """);
@@ -278,7 +368,7 @@ public sealed class PostgresMemoryRepository(NpgsqlDataSource dataSource) : IMem
         }
 
         await InsertVersionAsync(connection, transaction, memoryId, 1, request.Summary, request.Details, request.CodeReferences, contentText, request.AgentName!, actorId, createdAt, cancellationToken);
-    await IncrementActivityCounterAsync(connection, transaction, projectId, createdAt, ProjectActivityMetric.MemoriesReported, cancellationToken);
+        await IncrementActivityCounterAsync(connection, transaction, projectId, createdAt, ProjectActivityMetric.MemoriesReported, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return new MemoryRecord(memoryId, projectId, request.Type, request.Title, 1, request.Summary, request.Details, request.CodeReferences, contentText, request.AgentName!, createdAt, actorId);
     }
@@ -473,6 +563,19 @@ public sealed class PostgresMemoryRepository(NpgsqlDataSource dataSource) : IMem
     {
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        if (action == IndexingWorkAction.Delete)
+        {
+            await using var projectLock = new NpgsqlCommand("""
+                SELECT p.id
+                FROM projects p
+                JOIN memories m ON m.project_id = p.id
+                WHERE m.id = $1 AND p.deletion_requested_at IS NOT NULL
+                FOR UPDATE OF p;
+                """, connection, transaction);
+            projectLock.Parameters.AddWithValue(memoryId);
+            await projectLock.ExecuteScalarAsync(cancellationToken);
+        }
+
         await using (var completedVersionUpdate = new NpgsqlCommand("""
             UPDATE memory_versions v
             SET indexing_status = 'complete',
@@ -510,6 +613,23 @@ public sealed class PostgresMemoryRepository(NpgsqlDataSource dataSource) : IMem
             currentVersionUpdate.Parameters.AddWithValue(version);
             currentVersionUpdate.Parameters.AddWithValue(action == IndexingWorkAction.Delete ? "delete" : "upsert");
             await currentVersionUpdate.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        if (action == IndexingWorkAction.Delete)
+        {
+            await using var projectDelete = new NpgsqlCommand("""
+                DELETE FROM projects p
+                WHERE p.id = (SELECT project_id FROM memories WHERE id = $1)
+                  AND p.deletion_requested_at IS NOT NULL
+                  AND NOT EXISTS (
+                      SELECT 1
+                      FROM memories m
+                      JOIN memory_versions v ON v.memory_id = m.id AND v.version = m.current_version
+                      WHERE m.project_id = p.id AND v.indexing_status <> 'complete'
+                  );
+                """, connection, transaction);
+            projectDelete.Parameters.AddWithValue(memoryId);
+            await projectDelete.ExecuteNonQueryAsync(cancellationToken);
         }
 
         await transaction.CommitAsync(cancellationToken);
@@ -647,7 +767,7 @@ public sealed class PostgresMemoryRepository(NpgsqlDataSource dataSource) : IMem
 
     private static async Task EnsureProjectExistsAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, Guid projectId, CancellationToken cancellationToken)
     {
-        await using var command = new NpgsqlCommand("SELECT EXISTS(SELECT 1 FROM projects WHERE id = $1);", connection, transaction);
+        await using var command = new NpgsqlCommand("SELECT EXISTS(SELECT 1 FROM projects WHERE id = $1 AND deletion_requested_at IS NULL);", connection, transaction);
         command.Parameters.AddWithValue(projectId);
         if (await command.ExecuteScalarAsync(cancellationToken) is not true)
         {

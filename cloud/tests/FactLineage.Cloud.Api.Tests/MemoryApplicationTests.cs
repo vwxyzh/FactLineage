@@ -131,9 +131,10 @@ public sealed class MemoryApplicationTests
         var repository = new FakeRepository();
         var application = new MemoryApplication(repository, new FakeSearchIndex(), new FakeEmbeddingService(), CreateGlobalAdministrators(), NullLogger<MemoryApplication>.Instance);
 
-        var result = await application.GetProjectActivitySummaryAsync(24, CancellationToken.None);
+        var result = await application.GetProjectActivitySummaryAsync(24, "tenant:member", CancellationToken.None);
 
         Assert.InRange(result.To - result.From, TimeSpan.FromHours(24), TimeSpan.FromHours(24));
+        Assert.False(result.CanDeleteProjects);
         Assert.NotNull(repository.LastActivityFrom);
         Assert.Equal(result.From, repository.LastActivityFrom);
         Assert.Equal(result.To, repository.LastActivityTo);
@@ -147,9 +148,47 @@ public sealed class MemoryApplicationTests
         var application = new MemoryApplication(new FakeRepository(), new FakeSearchIndex(), new FakeEmbeddingService(), CreateGlobalAdministrators(), NullLogger<MemoryApplication>.Instance);
 
         var exception = await Assert.ThrowsAsync<DomainException>(() =>
-            application.GetProjectActivitySummaryAsync(hours, CancellationToken.None));
+            application.GetProjectActivitySummaryAsync(hours, "tenant:member", CancellationToken.None));
 
         Assert.Equal("INVALID_ACTIVITY_WINDOW", exception.Code);
+    }
+
+    [Fact]
+    public async Task GetProjectActivitySummary_ExposesDeleteCapabilityOnlyToGlobalAdministrator()
+    {
+        var repository = new FakeRepository();
+        var application = new MemoryApplication(repository, new FakeSearchIndex(), new FakeEmbeddingService(), CreateGlobalAdministrators(["tenant:administrator"]), NullLogger<MemoryApplication>.Instance);
+
+        var administrator = await application.GetProjectActivitySummaryAsync(24, "tenant:administrator", CancellationToken.None);
+        var member = await application.GetProjectActivitySummaryAsync(24, "tenant:member", CancellationToken.None);
+
+        Assert.True(administrator.CanDeleteProjects);
+        Assert.False(member.CanDeleteProjects);
+    }
+
+    [Fact]
+    public async Task DeleteProject_AllowsOnlyConfiguredGlobalAdministrator()
+    {
+        var repository = new FakeRepository();
+        var application = new MemoryApplication(repository, new FakeSearchIndex(), new FakeEmbeddingService(), CreateGlobalAdministrators(["tenant:administrator"]), NullLogger<MemoryApplication>.Instance);
+
+        var result = await application.DeleteProjectAsync(repository.ProjectId, "tenant:administrator", CancellationToken.None);
+
+        Assert.Equal(repository.ProjectId, result.ProjectId);
+        Assert.Equal("tenant:administrator", repository.LastProjectDeletionActorId);
+    }
+
+    [Fact]
+    public async Task DeleteProject_RejectsUnconfiguredActor()
+    {
+        var repository = new FakeRepository();
+        var application = new MemoryApplication(repository, new FakeSearchIndex(), new FakeEmbeddingService(), CreateGlobalAdministrators(), NullLogger<MemoryApplication>.Instance);
+
+        var exception = await Assert.ThrowsAsync<DomainException>(() =>
+            application.DeleteProjectAsync(repository.ProjectId, "tenant:owner", CancellationToken.None));
+
+        Assert.Equal("PROJECT_DELETE_FORBIDDEN", exception.Code);
+        Assert.Null(repository.LastProjectDeletionActorId);
     }
 
     [Fact]
@@ -392,6 +431,7 @@ public sealed class MemoryApplicationTests
         public DateTimeOffset? LastActivityFrom { get; private set; }
         public DateTimeOffset? LastActivityTo { get; private set; }
         public string? LastTitleQuery { get; private set; }
+        public string? LastProjectDeletionActorId { get; private set; }
 
         public Task InitializeAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
@@ -400,6 +440,18 @@ public sealed class MemoryApplicationTests
             LastProjectRequest = request;
             LastProjectActorId = actorId;
             return Task.FromResult(new ProjectRecord(ProjectId, request.Name, request.RepositoryUrl, DateTimeOffset.UtcNow));
+        }
+
+        public Task<ProjectDeletionResult> DeleteProjectAsync(Guid projectId, string actorId, CancellationToken cancellationToken)
+        {
+            LastProjectDeletionActorId = actorId;
+            var memoriesPending = _memories.Values.Count(memory => memory.ProjectId == projectId);
+            foreach (var memoryId in _memories.Values.Where(memory => memory.ProjectId == projectId).Select(memory => memory.MemoryId).ToList())
+            {
+                _memories.Remove(memoryId);
+            }
+
+            return Task.FromResult(new ProjectDeletionResult(projectId, DateTimeOffset.UtcNow, actorId, memoriesPending, memoriesPending == 0 ? "complete" : "pending"));
         }
 
         public Task<IReadOnlyList<ProjectRecord>> ListProjectsAsync(CancellationToken cancellationToken) =>

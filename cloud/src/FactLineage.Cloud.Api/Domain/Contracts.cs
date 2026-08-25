@@ -23,7 +23,15 @@ public sealed record ProjectActivitySummary(
 public sealed record ProjectActivitySummaryResponse(
     DateTimeOffset From,
     DateTimeOffset To,
+    bool CanDeleteProjects,
     IReadOnlyList<ProjectActivitySummary> Projects);
+
+public sealed record ProjectDeletionResult(
+    Guid ProjectId,
+    DateTimeOffset RequestedAt,
+    string RequestedByActorId,
+    int MemoriesPending,
+    string Status);
 
 public sealed record ReportMemoryRequest(
     string Type,

@@ -155,6 +155,8 @@ h2 { font-size: 25px; line-height: 1.2; }
 .button:focus-visible, input:focus-visible { outline: 3px solid rgba(23, 107, 77, 0.22); outline-offset: 2px; }
 .button.primary { border-color: var(--green); background: var(--green); color: white; }
 .button.primary:hover { background: var(--green-dark); }
+.button.danger { border-color: var(--error); background: var(--error); color: white; }
+.button.danger:hover { border-color: #762319; background: #762319; color: white; }
 .button:disabled { cursor: wait; opacity: 0.6; }
 
 .registry { margin-top: 40px; }
@@ -259,10 +261,42 @@ td { font-size: 14px; overflow-wrap: anywhere; }
   font: 600 9px/30px var(--mono);
 }
 .copy-project-id[data-copied="true"] .copy-icon::after { display: none; }
+.delete-project {
+  min-height: 30px;
+  padding: 4px 7px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  cursor: pointer;
+  background: transparent;
+  color: var(--error);
+  font-size: 11px;
+  font-weight: 600;
+}
+.delete-project:hover { border-color: var(--error); background: #fff7f5; }
+.delete-project:focus-visible { outline: 3px solid rgba(158, 51, 37, 0.2); outline-offset: 2px; }
 .repository-link { color: var(--green-dark); text-underline-offset: 3px; }
 .repository-empty { color: var(--muted); }
 .created-at { margin-top: 7px; color: var(--muted); font-size: 12px; }
 .empty-state { margin: 0; padding: 34px 14px; color: var(--muted); text-align: center; }
+
+.delete-dialog {
+  width: min(520px, calc(100% - 32px));
+  padding: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--ink);
+}
+.delete-dialog::backdrop { background: rgba(23, 33, 29, 0.58); }
+.delete-dialog form { padding: 28px; }
+.delete-dialog h2 { font-size: 24px; }
+.delete-dialog p:not(.eyebrow) { margin: 16px 0 0; color: var(--muted); line-height: 1.55; }
+.delete-dialog p strong { color: var(--ink); }
+.delete-confirmation { display: grid; gap: 7px; margin-top: 22px; }
+.delete-confirmation span { color: var(--muted); font: 500 11px/1.2 var(--mono); text-transform: uppercase; }
+.delete-confirmation input { width: 100%; height: 40px; padding: 8px 11px; border: 1px solid var(--line-strong); border-radius: 4px; }
+.delete-error { color: var(--error) !important; }
+.dialog-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 24px; }
 
 [hidden] { display: none !important; }
 

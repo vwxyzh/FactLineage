@@ -91,6 +91,7 @@ Running the API locally requires the `Cloud__*` configuration values used in [ap
 | Process health | `GET /health` |
 | Create project | `POST /v1/projects` |
 | List projects | `GET /v1/projects` |
+| Delete project | `DELETE /v1/projects/{projectId}` |
 | Report memory | `POST /v1/projects/{projectId}/memories` |
 | Revise memory | `POST /v1/memories/{memoryId}/versions` |
 | Get memory | `GET /v1/memories/{memoryId}` |
@@ -106,6 +107,8 @@ Running the API locally requires the `Cloud__*` configuration values used in [ap
 Except for `/health`, documentation, and instance discovery, all endpoints require an Entra bearer token. The MCP server exposes `create_project`, `list_projects`, `report_memory`, `find_memories_by_title`, `search_memories`, `get_memory`, `revise_memory`, `delete_memory`, `submit_memory_feedback`, and `get_memory_feedback_summary`.
 
 Memory deletion is a soft delete. The original reporter, a project owner, or an actor listed in `globalAdministratorActorIds` may delete a memory. Deleted memories are hidden immediately from reads and search hydration, while Azure AI Search document removal runs through the durable indexing worker.
+
+Project deletion is restricted to actors listed in `globalAdministratorActorIds`. The project is hidden and blocks new writes immediately, its memories enter the durable Search deletion queue, and PostgreSQL hard-deletes the project through cascading relationships only after every Search document has been removed.
 
 Memory revision appends an immutable version. The original reporter, a project owner or editor, or an actor listed in `globalAdministratorActorIds` may revise a memory.
 
