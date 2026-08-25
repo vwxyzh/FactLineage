@@ -33,6 +33,17 @@ public sealed class PostgresMemoryRepository(NpgsqlDataSource dataSource) : IMem
                 updated_at TIMESTAMPTZ NOT NULL,
                 PRIMARY KEY (project_id, actor_id)
             );
+            CREATE TABLE IF NOT EXISTS project_activity_counters (
+                project_id UUID NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+                bucket_start TIMESTAMPTZ NOT NULL,
+                memories_reported BIGINT NOT NULL DEFAULT 0 CHECK (memories_reported >= 0),
+                memories_revised BIGINT NOT NULL DEFAULT 0 CHECK (memories_revised >= 0),
+                searches BIGINT NOT NULL DEFAULT 0 CHECK (searches >= 0),
+                feedback_submitted BIGINT NOT NULL DEFAULT 0 CHECK (feedback_submitted >= 0),
+                updated_at TIMESTAMPTZ NOT NULL,
+                PRIMARY KEY (project_id, bucket_start)
+            );
+            ALTER TABLE project_activity_counters ADD COLUMN IF NOT EXISTS memories_revised BIGINT NOT NULL DEFAULT 0;
             CREATE TABLE IF NOT EXISTS memories (
                 id UUID PRIMARY KEY,
                 project_id UUID NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
@@ -89,6 +100,24 @@ public sealed class PostgresMemoryRepository(NpgsqlDataSource dataSource) : IMem
             CREATE INDEX IF NOT EXISTS ix_memory_versions_pending_deletion
                 ON memory_versions(indexing_next_attempt_at)
                 WHERE indexing_status = 'delete_pending';
+            INSERT INTO project_activity_counters
+                (project_id, bucket_start, memories_reported, searches, feedback_submitted, updated_at)
+            SELECT project_id, date_trunc('hour', created_at), COUNT(*), 0, 0, NOW()
+            FROM memories
+            GROUP BY project_id, date_trunc('hour', created_at)
+            ON CONFLICT (project_id, bucket_start) DO UPDATE SET
+                memories_reported = GREATEST(project_activity_counters.memories_reported, EXCLUDED.memories_reported),
+                updated_at = NOW();
+            INSERT INTO project_activity_counters
+                (project_id, bucket_start, memories_revised, updated_at)
+            SELECT m.project_id, date_trunc('hour', v.created_at), COUNT(*), NOW()
+            FROM memory_versions v
+            JOIN memories m ON m.id = v.memory_id
+            WHERE v.version > 1
+            GROUP BY m.project_id, date_trunc('hour', v.created_at)
+            ON CONFLICT (project_id, bucket_start) DO UPDATE SET
+                memories_revised = GREATEST(project_activity_counters.memories_revised, EXCLUDED.memories_revised),
+                updated_at = NOW();
             """;
         await using var command = dataSource.CreateCommand(sql);
         await command.ExecuteNonQueryAsync(cancellationToken);
@@ -151,6 +180,49 @@ public sealed class PostgresMemoryRepository(NpgsqlDataSource dataSource) : IMem
         return projects;
     }
 
+    public async Task<IReadOnlyList<ProjectActivitySummary>> GetProjectActivitySummaryAsync(DateTimeOffset from, DateTimeOffset to, CancellationToken cancellationToken)
+    {
+        await using var command = dataSource.CreateCommand("""
+            SELECT p.id, p.name, p.repository_url, p.created_at,
+                     (SELECT COUNT(*)::bigint FROM memories m WHERE m.project_id = p.id AND m.deleted_at IS NULL),
+                   COALESCE(SUM(c.memories_reported), 0)::bigint,
+                     COALESCE(SUM(c.memories_revised), 0)::bigint,
+                     COALESCE(SUM(c.searches), 0)::bigint,
+                     COALESCE(SUM(c.feedback_submitted), 0)::bigint
+            FROM projects p
+            LEFT JOIN project_activity_counters c
+              ON c.project_id = p.id AND c.bucket_start >= $1 AND c.bucket_start < $2
+            GROUP BY p.id, p.name, p.repository_url, p.created_at
+            ORDER BY p.name;
+            """);
+        command.Parameters.AddWithValue(from);
+        command.Parameters.AddWithValue(to);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        var summaries = new List<ProjectActivitySummary>();
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            summaries.Add(new ProjectActivitySummary(
+                new ProjectRecord(
+                    reader.GetGuid(0),
+                    reader.GetString(1),
+                    reader.IsDBNull(2) ? null : reader.GetString(2),
+                    reader.GetFieldValue<DateTimeOffset>(3)),
+                reader.GetInt64(4),
+                reader.GetInt64(5),
+                reader.GetInt64(6),
+                reader.GetInt64(7),
+                reader.GetInt64(8)));
+        }
+
+        return summaries;
+    }
+
+    public async Task IncrementSearchCountAsync(Guid projectId, DateTimeOffset occurredAt, CancellationToken cancellationToken)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await IncrementActivityCounterAsync(connection, null, projectId, occurredAt, ProjectActivityMetric.Searches, cancellationToken);
+    }
+
     public async Task<MemoryRecord> CreateMemoryAsync(Guid projectId, ReportMemoryRequest request, string contentText, string actorId, CancellationToken cancellationToken)
     {
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
@@ -173,6 +245,7 @@ public sealed class PostgresMemoryRepository(NpgsqlDataSource dataSource) : IMem
         }
 
         await InsertVersionAsync(connection, transaction, memoryId, 1, request.Summary, request.Details, request.CodeReferences, contentText, request.AgentName!, actorId, createdAt, cancellationToken);
+    await IncrementActivityCounterAsync(connection, transaction, projectId, createdAt, ProjectActivityMetric.MemoriesReported, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return new MemoryRecord(memoryId, projectId, request.Type, request.Title, 1, request.Summary, request.Details, request.CodeReferences, contentText, request.AgentName!, createdAt, actorId);
     }
@@ -224,6 +297,7 @@ public sealed class PostgresMemoryRepository(NpgsqlDataSource dataSource) : IMem
             await update.ExecuteNonQueryAsync(cancellationToken);
         }
 
+        await IncrementActivityCounterAsync(connection, transaction, projectId, createdAt, ProjectActivityMetric.MemoriesRevised, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return new MemoryRecord(memoryId, projectId, type, title, version, request.Summary, request.Details, request.CodeReferences, contentText, request.AgentName!, createdAt, actorId);
     }
@@ -455,7 +529,7 @@ public sealed class PostgresMemoryRepository(NpgsqlDataSource dataSource) : IMem
     {
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
-        var versionId = await GetVersionIdAsync(connection, transaction, memoryId, version, cancellationToken);
+        var versionContext = await GetVersionContextAsync(connection, transaction, memoryId, version, cancellationToken);
         var now = DateTimeOffset.UtcNow;
         await using (var command = new NpgsqlCommand("""
             INSERT INTO memory_feedback
@@ -470,7 +544,7 @@ public sealed class PostgresMemoryRepository(NpgsqlDataSource dataSource) : IMem
             """, connection, transaction))
         {
             command.Parameters.AddWithValue(Guid.NewGuid());
-            command.Parameters.AddWithValue(versionId);
+            command.Parameters.AddWithValue(versionContext.VersionId);
             command.Parameters.AddWithValue(actorId);
             command.Parameters.AddWithValue(request.Sentiment);
             command.Parameters.AddWithValue(request.Reason);
@@ -480,6 +554,7 @@ public sealed class PostgresMemoryRepository(NpgsqlDataSource dataSource) : IMem
             await command.ExecuteNonQueryAsync(cancellationToken);
         }
 
+        await IncrementActivityCounterAsync(connection, transaction, versionContext.ProjectId, now, ProjectActivityMetric.FeedbackSubmitted, cancellationToken);
         var summary = await GetFeedbackSummaryAsync(connection, transaction, memoryId, version, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return new MemoryFeedbackResult(memoryId, version, request.Sentiment, request.Reason, request.Comment, now, summary);
@@ -568,20 +643,59 @@ public sealed class PostgresMemoryRepository(NpgsqlDataSource dataSource) : IMem
         return await command.ExecuteScalarAsync(cancellationToken) is true;
     }
 
-    private static async Task<Guid> GetVersionIdAsync(NpgsqlConnection connection, NpgsqlTransaction? transaction, Guid memoryId, int version, CancellationToken cancellationToken)
+    private static async Task<Guid> GetVersionIdAsync(NpgsqlConnection connection, NpgsqlTransaction? transaction, Guid memoryId, int version, CancellationToken cancellationToken) =>
+        (await GetVersionContextAsync(connection, transaction, memoryId, version, cancellationToken)).VersionId;
+
+    private static async Task<MemoryVersionContext> GetVersionContextAsync(NpgsqlConnection connection, NpgsqlTransaction? transaction, Guid memoryId, int version, CancellationToken cancellationToken)
     {
         await using var command = new NpgsqlCommand("""
-            SELECT v.id
+            SELECT v.id, m.project_id
             FROM memory_versions v
             JOIN memories m ON m.id = v.memory_id
             WHERE v.memory_id = $1 AND v.version = $2 AND m.deleted_at IS NULL;
             """, connection, transaction);
         command.Parameters.AddWithValue(memoryId);
         command.Parameters.AddWithValue(version);
-        var result = await command.ExecuteScalarAsync(cancellationToken);
-        return result is Guid versionId
-            ? versionId
-            : throw new DomainException("MEMORY_VERSION_NOT_FOUND", $"Memory '{memoryId}' version '{version}' was not found.");
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        if (!await reader.ReadAsync(cancellationToken))
+        {
+            throw new DomainException("MEMORY_VERSION_NOT_FOUND", $"Memory '{memoryId}' version '{version}' was not found.");
+        }
+
+        return new MemoryVersionContext(reader.GetGuid(0), reader.GetGuid(1));
+    }
+
+    private static async Task IncrementActivityCounterAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction? transaction,
+        Guid projectId,
+        DateTimeOffset occurredAt,
+        ProjectActivityMetric metric,
+        CancellationToken cancellationToken)
+    {
+        var column = metric switch
+        {
+            ProjectActivityMetric.MemoriesReported => "memories_reported",
+            ProjectActivityMetric.MemoriesRevised => "memories_revised",
+            ProjectActivityMetric.Searches => "searches",
+            ProjectActivityMetric.FeedbackSubmitted => "feedback_submitted",
+            _ => throw new ArgumentOutOfRangeException(nameof(metric))
+        };
+        var utc = occurredAt.ToUniversalTime();
+        var bucketStart = new DateTimeOffset(utc.Year, utc.Month, utc.Day, utc.Hour, 0, 0, TimeSpan.Zero);
+        await using var command = new NpgsqlCommand($"""
+            INSERT INTO project_activity_counters
+                (project_id, bucket_start, {column}, updated_at)
+            SELECT $1, $2, 1, $3
+            WHERE EXISTS (SELECT 1 FROM projects WHERE id = $1)
+            ON CONFLICT (project_id, bucket_start) DO UPDATE SET
+                {column} = project_activity_counters.{column} + 1,
+                updated_at = EXCLUDED.updated_at;
+            """, connection, transaction);
+        command.Parameters.AddWithValue(projectId);
+        command.Parameters.AddWithValue(bucketStart);
+        command.Parameters.AddWithValue(utc);
+        await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
     private static async Task<MemoryFeedbackSummary> GetFeedbackSummaryAsync(
@@ -690,5 +804,15 @@ public sealed class PostgresMemoryRepository(NpgsqlDataSource dataSource) : IMem
             reader.GetString(9),
             reader.GetFieldValue<DateTimeOffset>(10),
             reader.IsDBNull(11) ? null : reader.GetString(11));
+    }
+
+    private sealed record MemoryVersionContext(Guid VersionId, Guid ProjectId);
+
+    private enum ProjectActivityMetric
+    {
+        MemoriesReported,
+        MemoriesRevised,
+        Searches,
+        FeedbackSubmitted
     }
 }

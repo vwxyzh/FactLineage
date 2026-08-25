@@ -30,6 +30,19 @@ public sealed class MemoryApplication(
     public Task<IReadOnlyList<ProjectRecord>> ListProjectsAsync(CancellationToken cancellationToken) =>
         repository.ListProjectsAsync(cancellationToken);
 
+    public async Task<ProjectActivitySummaryResponse> GetProjectActivitySummaryAsync(int hours, CancellationToken cancellationToken)
+    {
+        if (hours is < 1 or > 8760)
+        {
+            throw new DomainException("INVALID_ACTIVITY_WINDOW", "Activity window must be between 1 and 8760 hours.");
+        }
+
+        var to = DateTimeOffset.UtcNow;
+        var from = to.AddHours(-hours);
+        var projects = await repository.GetProjectActivitySummaryAsync(from, to, cancellationToken);
+        return new ProjectActivitySummaryResponse(from, to, projects);
+    }
+
     public async Task<MemoryWriteResult> ReportAsync(Guid projectId, ReportMemoryRequest request, string actorId, CancellationToken cancellationToken)
     {
         var agentName = ResolveAgentName(request.AgentName, request.CreatedBy);
@@ -106,10 +119,20 @@ public sealed class MemoryApplication(
         var memories = await repository.GetMemoriesAsync(hits.Select(hit => hit.MemoryId).ToList(), cancellationToken);
         var memoryById = memories.ToDictionary(memory => memory.MemoryId);
         var feedbackByMemoryId = await repository.GetCurrentFeedbackSummariesAsync(memoryById.Keys.ToList(), cancellationToken);
-        return hits
+        var results = hits
             .Where(hit => memoryById.ContainsKey(hit.MemoryId))
             .Select(hit => new MemorySearchResult(memoryById[hit.MemoryId], hit.Score, feedbackByMemoryId[hit.MemoryId]))
             .ToList();
+        try
+        {
+            await repository.IncrementSearchCountAsync(projectId, DateTimeOffset.UtcNow, cancellationToken);
+        }
+        catch (Exception exception)
+        {
+            logger.LogWarning(exception, "Failed to record search activity for project {ProjectId}.", projectId);
+        }
+
+        return results;
     }
 
     public Task<MemoryFeedbackResult> SubmitFeedbackAsync(Guid memoryId, int version, string actorId, MemoryFeedbackRequest request, CancellationToken cancellationToken)

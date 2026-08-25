@@ -59,14 +59,24 @@
 
     <section id="registry" class="registry" aria-live="polite" hidden>
       <div class="registry-summary">
-        <div>
+        <div class="project-total">
           <span class="summary-label">Registered projects</span>
           <strong id="project-count">0</strong>
         </div>
-        <label class="filter-control" for="project-filter">
-          <span>Filter</span>
-          <input id="project-filter" type="search" autocomplete="off" placeholder="Name, repository, or ID">
-        </label>
+        <div class="registry-controls">
+          <fieldset class="window-control">
+            <legend>Activity window</legend>
+            <div class="segmented-control">
+              <label><input type="radio" name="activity-window" value="24"><span>24 hours</span></label>
+              <label><input type="radio" name="activity-window" value="168" checked><span>7 days</span></label>
+              <label><input type="radio" name="activity-window" value="720"><span>30 days</span></label>
+            </div>
+          </fieldset>
+          <label class="filter-control" for="project-filter">
+            <span>Filter</span>
+            <input id="project-filter" type="search" autocomplete="off" placeholder="Name, repository, or ID">
+          </label>
+        </div>
       </div>
 
       <div class="table-shell">
@@ -75,8 +85,11 @@
             <tr>
               <th scope="col">Project</th>
               <th scope="col">Repository</th>
-              <th scope="col">Created</th>
-              <th scope="col">Identifier</th>
+              <th scope="col" class="numeric-heading">Total memories</th>
+              <th scope="col" class="numeric-heading">Reported</th>
+              <th scope="col" class="numeric-heading">Revisions</th>
+              <th scope="col" class="numeric-heading">Searches</th>
+              <th scope="col" class="numeric-heading">Feedback</th>
             </tr>
           </thead>
           <tbody id="project-rows"></tbody>
@@ -88,10 +101,23 @@
 
   <template id="project-row-template">
     <tr>
-      <td data-cell="Project"><strong class="project-name"></strong></td>
-      <td data-cell="Repository" class="repository-cell"></td>
-      <td data-cell="Created"><time class="created-at"></time></td>
-      <td data-cell="Identifier"><code class="project-id"></code></td>
+      <td data-cell="Project">
+        <span class="project-heading">
+          <strong class="project-name"></strong>
+          <button class="copy-project-id" type="button" title="Copy project ID" aria-label="Copy project ID">
+            <span class="copy-icon" aria-hidden="true"></span>
+          </button>
+        </span>
+      </td>
+      <td data-cell="Repository" class="repository-cell">
+        <span class="repository-value"></span>
+        <time class="created-at"></time>
+      </td>
+      <td data-cell="Total memories" class="metric-value total-memories"></td>
+      <td data-cell="Reported" class="metric-value memories-reported"></td>
+      <td data-cell="Revisions" class="metric-value memories-revised"></td>
+      <td data-cell="Searches" class="metric-value searches"></td>
+      <td data-cell="Feedback" class="metric-value feedback-submitted"></td>
     </tr>
   </template>
 </body>

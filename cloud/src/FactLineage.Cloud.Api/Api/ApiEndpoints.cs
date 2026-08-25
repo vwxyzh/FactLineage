@@ -13,6 +13,8 @@ public static class ApiEndpoints
             Results.Created($"/v1/projects/{request.Name}", await application.CreateProjectAsync(request, ActorIdentity.FromClaims(user), cancellationToken)));
         api.MapGet("/projects", async (MemoryApplication application, CancellationToken cancellationToken) =>
             Results.Ok(await application.ListProjectsAsync(cancellationToken)));
+        api.MapGet("/projects/activity-summary", async (int hours, MemoryApplication application, CancellationToken cancellationToken) =>
+            Results.Ok(await application.GetProjectActivitySummaryAsync(hours, cancellationToken)));
         api.MapPost("/projects/{projectId:guid}/memories", async (Guid projectId, ReportMemoryRequest request, ClaimsPrincipal user, MemoryApplication application, CancellationToken cancellationToken) =>
         {
             var result = await application.ReportAsync(projectId, request, ActorIdentity.FromClaims(user), cancellationToken);

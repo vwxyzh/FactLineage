@@ -17,12 +17,14 @@
     signOutButton: document.querySelector("#sign-out-button"),
     stateDot: document.querySelector("#state-dot"),
     stateLabel: document.querySelector("#state-label"),
-    template: document.querySelector("#project-row-template")
+    template: document.querySelector("#project-row-template"),
+    windowOptions: document.querySelectorAll('input[name="activity-window"]')
   };
 
   let authClient;
   let discovery;
   let projects = [];
+  const numberFormatter = new Intl.NumberFormat();
 
   function setState(label, kind) {
     elements.stateLabel.textContent = label;
@@ -79,6 +81,18 @@
     };
   }
 
+  async function copyProjectId(button, project) {
+    await navigator.clipboard.writeText(project.id);
+    button.dataset.copied = "true";
+    button.title = `${project.name} project ID copied`;
+    button.setAttribute("aria-label", `${project.name} project ID copied`);
+    window.setTimeout(() => {
+      delete button.dataset.copied;
+      button.title = `Copy ${project.name} project ID`;
+      button.setAttribute("aria-label", `Copy ${project.name} project ID`);
+    }, 1600);
+  }
+
   function renderProjects() {
     const filter = elements.filter.value.trim().toLocaleLowerCase();
     const visible = projects.filter((project) =>
@@ -90,9 +104,17 @@
     for (const project of visible) {
       const row = elements.template.content.cloneNode(true);
       row.querySelector(".project-name").textContent = project.name;
-      row.querySelector(".project-id").textContent = project.id;
+      const copyButton = row.querySelector(".copy-project-id");
+      copyButton.title = `Copy ${project.name} project ID`;
+      copyButton.setAttribute("aria-label", `Copy ${project.name} project ID`);
+      copyButton.addEventListener("click", () => copyProjectId(copyButton, project).catch(showError));
+      row.querySelector(".total-memories").textContent = numberFormatter.format(project.totalMemories);
+      row.querySelector(".memories-reported").textContent = numberFormatter.format(project.memoriesReported);
+      row.querySelector(".memories-revised").textContent = numberFormatter.format(project.memoriesRevised);
+      row.querySelector(".searches").textContent = numberFormatter.format(project.searches);
+      row.querySelector(".feedback-submitted").textContent = numberFormatter.format(project.feedbackSubmitted);
 
-      const repositoryCell = row.querySelector(".repository-cell");
+      const repositoryValue = row.querySelector(".repository-value");
       const repositoryUrl = validRepositoryUrl(project.repositoryUrl);
       if (repositoryUrl) {
         const link = document.createElement("a");
@@ -101,17 +123,17 @@
         link.target = "_blank";
         link.rel = "noreferrer";
         link.textContent = project.repositoryUrl;
-        repositoryCell.append(link);
+        repositoryValue.append(link);
       } else {
         const empty = document.createElement("span");
         empty.className = "repository-empty";
         empty.textContent = "Not provided";
-        repositoryCell.append(empty);
+        repositoryValue.append(empty);
       }
 
       const created = formatCreatedAt(project.createdAt);
       const time = row.querySelector(".created-at");
-      time.textContent = created.text;
+      time.textContent = `Created ${created.text}`;
       time.dateTime = created.machine;
       elements.rows.append(row);
     }
@@ -144,12 +166,22 @@
       return;
     }
 
-    const response = await fetch("/v1/projects", {
+    const selectedWindow = document.querySelector('input[name="activity-window"]:checked');
+    const hours = selectedWindow?.value || "168";
+    const response = await fetch(`/v1/projects/activity-summary?hours=${encodeURIComponent(hours)}`, {
       headers: { Authorization: `Bearer ${token}` }
     });
     if (!response.ok) throw new Error(`Project request failed with status ${response.status}.`);
 
-    projects = await response.json();
+    const activity = await response.json();
+    projects = activity.projects.map((summary) => ({
+      ...summary.project,
+      totalMemories: summary.totalMemories,
+      memoriesReported: summary.memoriesReported,
+      memoriesRevised: summary.memoriesRevised,
+      searches: summary.searches,
+      feedbackSubmitted: summary.feedbackSubmitted
+    }));
     projects.sort((left, right) => new Date(right.createdAt) - new Date(left.createdAt));
     elements.projectCount.textContent = String(projects.length);
     elements.registry.hidden = false;
@@ -200,6 +232,9 @@
   }
 
   elements.filter.addEventListener("input", renderProjects);
+  for (const option of elements.windowOptions) {
+    option.addEventListener("change", () => loadProjects().catch(showError));
+  }
   elements.signInButton.addEventListener("click", signIn);
   elements.retryButton.addEventListener("click", () => loadProjects().catch(showError));
   elements.refreshButton.addEventListener("click", async () => {

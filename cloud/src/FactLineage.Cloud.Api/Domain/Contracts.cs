@@ -12,6 +12,19 @@ public sealed record ProjectRecord(
     string? RepositoryUrl,
     DateTimeOffset CreatedAt);
 
+public sealed record ProjectActivitySummary(
+    ProjectRecord Project,
+    long TotalMemories,
+    long MemoriesReported,
+    long MemoriesRevised,
+    long Searches,
+    long FeedbackSubmitted);
+
+public sealed record ProjectActivitySummaryResponse(
+    DateTimeOffset From,
+    DateTimeOffset To,
+    IReadOnlyList<ProjectActivitySummary> Projects);
+
 public sealed record ReportMemoryRequest(
     string Type,
     string Title,

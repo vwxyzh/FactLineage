@@ -63,6 +63,53 @@ public sealed class MemoryApplicationTests
         Assert.Equal(0.75, result.Score);
         Assert.True(result.FeedbackSummary.NeedsReview);
         Assert.Equal(1, result.FeedbackSummary.StaleCount);
+        Assert.Equal(1, repository.SearchCount);
+    }
+
+    [Fact]
+    public async Task Search_ReturnsResultsWhenActivityCounterFails()
+    {
+        var repository = new FakeRepository { ThrowOnSearchCount = true };
+        var memory = await repository.CreateMemoryAsync(
+            repository.ProjectId,
+            new ReportMemoryRequest("feature", "Search", "Search result.", null, [], AgentName: "test"),
+            "Search Search result",
+            "tenant:actor",
+            CancellationToken.None);
+        var search = new FakeSearchIndex { SearchHits = [new SearchHit(memory.MemoryId, 0.5)] };
+        var application = new MemoryApplication(repository, search, new FakeEmbeddingService(), CreateGlobalAdministrators(), NullLogger<MemoryApplication>.Instance);
+
+        var result = await application.SearchAsync(repository.ProjectId, "search", null, 10, CancellationToken.None);
+
+        Assert.Single(result);
+        Assert.Equal(memory.MemoryId, result[0].Memory.MemoryId);
+    }
+
+    [Fact]
+    public async Task GetProjectActivitySummary_UsesRequestedWindow()
+    {
+        var repository = new FakeRepository();
+        var application = new MemoryApplication(repository, new FakeSearchIndex(), new FakeEmbeddingService(), CreateGlobalAdministrators(), NullLogger<MemoryApplication>.Instance);
+
+        var result = await application.GetProjectActivitySummaryAsync(24, CancellationToken.None);
+
+        Assert.InRange(result.To - result.From, TimeSpan.FromHours(24), TimeSpan.FromHours(24));
+        Assert.NotNull(repository.LastActivityFrom);
+        Assert.Equal(result.From, repository.LastActivityFrom);
+        Assert.Equal(result.To, repository.LastActivityTo);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(8761)]
+    public async Task GetProjectActivitySummary_RejectsInvalidWindow(int hours)
+    {
+        var application = new MemoryApplication(new FakeRepository(), new FakeSearchIndex(), new FakeEmbeddingService(), CreateGlobalAdministrators(), NullLogger<MemoryApplication>.Instance);
+
+        var exception = await Assert.ThrowsAsync<DomainException>(() =>
+            application.GetProjectActivitySummaryAsync(hours, CancellationToken.None));
+
+        Assert.Equal("INVALID_ACTIVITY_WINDOW", exception.Code);
     }
 
     [Fact]
@@ -296,10 +343,14 @@ public sealed class MemoryApplicationTests
         private readonly Dictionary<Guid, string> _reporterActorIds = [];
         public Guid ProjectId { get; } = Guid.NewGuid();
         public bool NeedsReview { get; init; }
+        public bool ThrowOnSearchCount { get; init; }
         public string? LastProjectActorId { get; private set; }
         public CreateProjectRequest? LastProjectRequest { get; private set; }
         public string? LastActorId { get; private set; }
         public MemoryFeedbackRequest? LastFeedbackRequest { get; private set; }
+        public int SearchCount { get; private set; }
+        public DateTimeOffset? LastActivityFrom { get; private set; }
+        public DateTimeOffset? LastActivityTo { get; private set; }
 
         public Task InitializeAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
@@ -312,6 +363,21 @@ public sealed class MemoryApplicationTests
 
         public Task<IReadOnlyList<ProjectRecord>> ListProjectsAsync(CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<ProjectRecord>>([new ProjectRecord(ProjectId, "first", null, DateTimeOffset.UtcNow)]);
+
+        public Task<IReadOnlyList<ProjectActivitySummary>> GetProjectActivitySummaryAsync(DateTimeOffset from, DateTimeOffset to, CancellationToken cancellationToken)
+        {
+            LastActivityFrom = from;
+            LastActivityTo = to;
+            return Task.FromResult<IReadOnlyList<ProjectActivitySummary>>([]);
+        }
+
+        public Task IncrementSearchCountAsync(Guid projectId, DateTimeOffset occurredAt, CancellationToken cancellationToken)
+        {
+            SearchCount++;
+            return ThrowOnSearchCount
+                ? Task.FromException(new InvalidOperationException("Activity counter unavailable."))
+                : Task.CompletedTask;
+        }
 
         public Task<MemoryRecord> CreateMemoryAsync(Guid projectId, ReportMemoryRequest request, string contentText, string actorId, CancellationToken cancellationToken)
         {
