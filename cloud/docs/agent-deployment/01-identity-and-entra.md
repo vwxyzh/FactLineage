@@ -38,9 +38,12 @@ Required state:
 | Application ID URI | `api://<application-client-id>` |
 | Access token version | `2` |
 | Delegated scope | `access_as_user` |
+| SPA redirect URIs | `https://<container-app-fqdn>/projects/`, `https://<container-app-fqdn>/auth/redirect.html` |
 | Client credential | None |
 
 Microsoft-owned tenants may require `serviceManagementReference` during `az ad app create`. Query owned applications for existing references and require an explicit Service Tree ownership choice. Never guess one.
+
+The projects pages use `/projects/` for interactive redirects and the dedicated `/auth/redirect.html` bridge for silent token acquisition. Keep the bridge page free of application initialization and routing logic.
 
 ## Audience behavior
 

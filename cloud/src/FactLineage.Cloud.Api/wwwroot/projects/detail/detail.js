@@ -434,9 +434,12 @@
     authClient.setActiveAccount(account);
     const request = { account, scopes: [discovery.delegatedScope] };
     try {
-      return (await authClient.acquireTokenSilent(request)).accessToken;
+      return (await authClient.acquireTokenSilent({
+        ...request,
+        redirectUri: `${window.location.origin}/auth/redirect.html`
+      })).accessToken;
     } catch (error) {
-      if (error instanceof msal.InteractionRequiredAuthError) {
+      if (error instanceof msal.InteractionRequiredAuthError || error?.errorCode === "timed_out") {
         await authClient.acquireTokenRedirect(request);
         return null;
       }
@@ -565,7 +568,7 @@
         auth: {
           clientId: discovery.clientId,
           authority: discovery.authority,
-          redirectUri: `${window.location.origin}/projects/detail/${window.location.search}`,
+          redirectUri: `${window.location.origin}/projects/`,
           postLogoutRedirectUri: `${window.location.origin}/projects/`
         },
         cache: { cacheLocation: "sessionStorage" }
