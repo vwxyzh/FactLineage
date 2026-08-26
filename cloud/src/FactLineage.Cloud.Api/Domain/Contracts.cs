@@ -12,13 +12,76 @@ public sealed record ProjectRecord(
     string? RepositoryUrl,
     DateTimeOffset CreatedAt);
 
+public static class ProjectRoles
+{
+    public const string Owner = "owner";
+    public const string Editor = "editor";
+    public const string Reader = "reader";
+
+    public static bool IsValid(string? role) => role is Owner or Editor or Reader;
+}
+
+public sealed record ProjectAccess(
+    Guid ProjectId,
+    string? Role,
+    bool IsGlobalAdministrator)
+{
+    public bool CanRead => IsGlobalAdministrator || ProjectRoles.IsValid(Role);
+    public bool CanWrite => IsGlobalAdministrator || Role is ProjectRoles.Owner or ProjectRoles.Editor;
+    public bool CanAdminister => IsGlobalAdministrator || Role == ProjectRoles.Owner;
+}
+
+public sealed record ProjectDirectoryRecord(
+    Guid Id,
+    string Name,
+    string? Role,
+    bool IsGlobalAdministrator,
+    Guid? AccessRequestId,
+    string? AccessRequestStatus);
+
+public sealed record ProjectAdministrator(
+    string ActorId,
+    string? DisplayName,
+    bool IsProjectOwner,
+    bool IsGlobalAdministrator);
+
+public sealed record AddProjectAdministratorRequest(string ActorId);
+
+public sealed record ProjectAdministratorCandidate(string ActorId, string DisplayName);
+
+public sealed record CreateProjectAccessRequest(string RequestedRole, string? Message = null);
+
+public sealed record ReviewProjectAccessRequest(string Decision, string? Role = null, string? Comment = null);
+
+public sealed record ProjectAccessRequestRecord(
+    Guid Id,
+    Guid ProjectId,
+    string ActorId,
+    string? DisplayName,
+    string RequestedRole,
+    string? Message,
+    string Status,
+    string? ReviewedRole,
+    string? ReviewedByActorId,
+    string? ReviewComment,
+    DateTimeOffset CreatedAt,
+    DateTimeOffset UpdatedAt,
+    DateTimeOffset? ReviewedAt);
+
+public sealed record ProjectMemberRecord(string ActorId, string? DisplayName, string Role, DateTimeOffset UpdatedAt);
+
+public sealed record SetProjectMemberRoleRequest(string Role);
+
 public sealed record ProjectActivitySummary(
     ProjectRecord Project,
     long TotalMemories,
     long MemoriesReported,
     long MemoriesRevised,
     long Searches,
-    long FeedbackSubmitted);
+    long FeedbackSubmitted,
+    bool CanManageAdministrators,
+    bool CanDeleteProject,
+    IReadOnlyList<ProjectAdministrator> Administrators);
 
 public sealed record ProjectActivitySummaryResponse(
     DateTimeOffset From,

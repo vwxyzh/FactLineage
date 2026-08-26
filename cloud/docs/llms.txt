@@ -7,6 +7,7 @@ Instance-specific, non-secret MCP and Entra configuration is available from [MCP
 ## Agent Start Here
 
 - [FactLineage for Software Agents](/docs/agent-introduction.md): Product mental model, project and memory entities, agent lifecycle protocol, quality contract, security model, standalone/cloud differences, and current boundaries.
+- [Project Authorization and Access Request Design](/docs/project-authorization-design.md): Enforced project RBAC, permission matrix, human access requests, role management, project deletion, global-only reindex, migration, and test plan.
 - [Configure FactLineage MCP Locally in VS Code](/docs/local-vscode-mcp-configuration.md): Entra-authenticated Code MCP setup, token-refreshing stdio launcher, tool discovery, validation, and troubleshooting.
 - [MCP Installation and Agent Usage](/docs/mcp-agent-usage.md): MCP tool semantics, project bootstrap, complete Markdown upload, memory boundaries, search-before-report, and verification.
 

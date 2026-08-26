@@ -7,6 +7,23 @@ namespace FactLineage.Cloud.Api.Tests;
 public sealed class MemoryToolsMetadataTests
 {
     [Fact]
+    public void ToolSurface_ExcludesHumanGovernanceOperations()
+    {
+        var toolNames = typeof(MemoryTools).GetMethods()
+            .Select(method => method.GetCustomAttribute<ModelContextProtocol.Server.McpServerToolAttribute>())
+            .Where(attribute => attribute is not null)
+            .Select(attribute => attribute!.Name)
+            .ToHashSet(StringComparer.Ordinal);
+
+        Assert.DoesNotContain("create_project", toolNames);
+        Assert.DoesNotContain("request_project_access", toolNames);
+        Assert.DoesNotContain("review_project_access_request", toolNames);
+        Assert.DoesNotContain("set_project_member_role", toolNames);
+        Assert.DoesNotContain("delete_project", toolNames);
+        Assert.DoesNotContain("reindex", toolNames);
+    }
+
+    [Fact]
     public void SearchAndFeedbackDescriptions_DoNotTreatLowScoreAsIrrelevant()
     {
         var search = typeof(MemoryTools).GetMethod(nameof(MemoryTools.SearchMemoriesAsync))!;
@@ -30,7 +47,7 @@ public sealed class MemoryToolsMetadataTests
 
         var description = findByTitle.GetCustomAttribute<DescriptionAttribute>()!.Description;
 
-        Assert.Contains("one project", description, StringComparison.Ordinal);
+        Assert.Contains("authorized project", description, StringComparison.Ordinal);
         Assert.Contains("exactly matches", description, StringComparison.Ordinal);
         Assert.Contains("ignoring case", description, StringComparison.Ordinal);
         Assert.Contains("detect duplicates", description, StringComparison.Ordinal);
@@ -43,9 +60,9 @@ public sealed class MemoryToolsMetadataTests
 
         var description = delete.GetCustomAttribute<DescriptionAttribute>()!.Description;
 
-        Assert.Contains("original reporter", description, StringComparison.Ordinal);
-        Assert.Contains("project owner", description, StringComparison.Ordinal);
-        Assert.Contains("global FactLineage administrator", description, StringComparison.Ordinal);
+        Assert.DoesNotContain("original reporter", description, StringComparison.Ordinal);
+        Assert.Contains("project administrator", description, StringComparison.Ordinal);
+        Assert.Contains("global administrator", description, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -55,8 +72,9 @@ public sealed class MemoryToolsMetadataTests
 
         var description = revise.GetCustomAttribute<DescriptionAttribute>()!.Description;
 
-        Assert.Contains("original reporter", description, StringComparison.Ordinal);
-        Assert.Contains("project owner or editor", description, StringComparison.Ordinal);
-        Assert.Contains("global FactLineage administrator", description, StringComparison.Ordinal);
+        Assert.Contains("editor", description, StringComparison.Ordinal);
+        Assert.Contains("project administrator", description, StringComparison.Ordinal);
+        Assert.Contains("global administrator", description, StringComparison.Ordinal);
+        Assert.Contains("does not bypass current role", description, StringComparison.Ordinal);
     }
 }

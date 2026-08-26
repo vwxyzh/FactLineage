@@ -10,7 +10,6 @@ This document is local repository guidance only. Do not upload it to FactLineage
 
 After configuration, VS Code dynamically exposes these tools:
 
-- `create_project`
 - `list_projects`
 - `report_memory`
 - `find_memories_by_title`
@@ -20,6 +19,8 @@ After configuration, VS Code dynamically exposes these tools:
 - `delete_memory`
 - `submit_memory_feedback`
 - `get_memory_feedback_summary`
+
+Project creation, access requests, approvals, role changes, project deletion, and full reindex are human Web workflows and do not appear as MCP tools.
 
 Tool names shown to an agent may include a sanitized server prefix, for example `mcp_factlineage_cloud_a_list_projects`.
 

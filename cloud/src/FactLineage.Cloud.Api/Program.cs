@@ -53,6 +53,7 @@ builder.Services.AddSingleton<IEmbeddingService, AzureOpenAiEmbeddingService>();
 builder.Services.AddSingleton<IMemorySearchIndex, AzureSearchMemoryIndex>();
 builder.Services.AddSingleton<MemoryIndexer>();
 builder.Services.AddSingleton<GlobalAdministratorPolicy>();
+builder.Services.AddSingleton<ProjectAuthorizationService>();
 builder.Services.AddSingleton<MemoryApplication>();
 builder.Services.AddHostedService<CloudInitializer>();
 builder.Services.AddHostedService<IndexingBackgroundService>();

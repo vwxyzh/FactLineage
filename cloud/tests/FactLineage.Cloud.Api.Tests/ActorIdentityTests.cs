@@ -35,4 +35,50 @@ public sealed class ActorIdentityTests
 
         Assert.Equal("ACTOR_IDENTITY_REQUIRED", exception.Code);
     }
+
+    [Fact]
+    public void DisplayNameFromClaims_PrefersValidatedNameClaim()
+    {
+        var principal = new ClaimsPrincipal(new ClaimsIdentity([
+            new Claim("name", "Owner Name"),
+            new Claim("preferred_username", "owner@example.test")
+        ], "test"));
+
+        Assert.Equal("Owner Name", ActorIdentity.DisplayNameFromClaims(principal));
+    }
+
+    [Fact]
+    public void DisplayNameFromClaims_FallsBackToPreferredUsername()
+    {
+        var principal = new ClaimsPrincipal(new ClaimsIdentity([
+            new Claim("preferred_username", "owner@example.test")
+        ], "test"));
+
+        Assert.Equal("owner@example.test", ActorIdentity.DisplayNameFromClaims(principal));
+    }
+
+    [Fact]
+    public void FromDelegatedUserClaims_RequiresScopeClaim()
+    {
+        var principal = new ClaimsPrincipal(new ClaimsIdentity([
+            new Claim("tid", "tenant"),
+            new Claim("oid", "actor")
+        ], "test"));
+
+        var exception = Assert.Throws<DomainException>(() => ActorIdentity.FromDelegatedUserClaims(principal));
+
+        Assert.Equal("HUMAN_GOVERNANCE_FORBIDDEN", exception.Code);
+    }
+
+    [Fact]
+    public void FromDelegatedUserClaims_AcceptsDelegatedScope()
+    {
+        var principal = new ClaimsPrincipal(new ClaimsIdentity([
+            new Claim("tid", "tenant"),
+            new Claim("oid", "actor"),
+            new Claim("scp", "access_as_user")
+        ], "test"));
+
+        Assert.Equal("tenant:actor", ActorIdentity.FromDelegatedUserClaims(principal));
+    }
 }

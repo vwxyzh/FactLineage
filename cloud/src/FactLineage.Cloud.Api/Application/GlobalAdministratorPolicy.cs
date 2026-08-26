@@ -16,4 +16,6 @@ public sealed class GlobalAdministratorPolicy
 
     public bool IsAdministrator(string actorId) =>
         !string.IsNullOrWhiteSpace(actorId) && _actorIds.Contains(actorId);
+
+    public IReadOnlyCollection<string> ActorIds => _actorIds;
 }

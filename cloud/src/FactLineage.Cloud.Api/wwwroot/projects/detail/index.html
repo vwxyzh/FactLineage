@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="FactLineage project details">
+  <title>Project details | FactLineage</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/projects/projects.css">
+  <link rel="stylesheet" href="/projects/detail/detail.css">
+  <script defer src="https://unpkg.com/@azure/msal-browser@5.18.0/lib/msal-browser.min.js" integrity="sha256-/hTqK7iCw5N+UQ0nN2T+4bKHJx6niao5xeVdqex73Ag=" crossorigin="anonymous"></script>
+  <script defer src="/projects/detail/detail.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/projects/" aria-label="FactLineage projects">
+      <span class="brand-mark" aria-hidden="true">FL</span>
+      <span>FactLineage</span>
+    </a>
+    <nav aria-label="Primary navigation">
+      <a class="nav-link active" href="/projects/">Projects</a>
+      <a class="nav-link" href="/docs/">Agent docs</a>
+    </nav>
+    <div class="session-actions">
+      <span id="account-label" class="account-label" hidden></span>
+      <button id="refresh-button" class="button quiet" type="button" hidden>Refresh</button>
+      <button id="sign-out-button" class="button quiet" type="button" hidden>Sign out</button>
+    </div>
+  </header>
+
+  <main>
+    <a class="back-link" href="/projects/">← All projects</a>
+    <section class="page-heading detail-heading" aria-labelledby="page-title">
+      <div>
+        <p class="eyebrow">Project details</p>
+        <h1 id="page-title">Loading project</h1>
+      </div>
+      <div class="registry-state">
+        <span id="state-dot" class="state-dot" aria-hidden="true"></span>
+        <span id="state-label">Connecting</span>
+      </div>
+    </section>
+
+    <section id="auth-panel" class="auth-panel" aria-labelledby="auth-title" hidden>
+      <div>
+        <p class="eyebrow">Microsoft Entra</p>
+        <h2 id="auth-title">Sign in to view project details</h2>
+      </div>
+      <button id="sign-in-button" class="button primary" type="button">Sign in with Microsoft</button>
+    </section>
+
+    <section id="error-panel" class="error-panel" role="alert" hidden>
+      <div>
+        <p class="eyebrow">Request failed</p>
+        <p id="error-message"></p>
+      </div>
+      <button id="retry-button" class="button quiet" type="button">Try again</button>
+    </section>
+
+    <section id="project-detail" class="project-detail" hidden>
+      <section class="detail-section" aria-labelledby="registry-information-title">
+        <div class="section-heading">
+          <p class="eyebrow">Registry</p>
+          <h2 id="registry-information-title">Project information</h2>
+        </div>
+        <dl class="detail-list">
+          <div class="detail-row">
+            <dt>Repository</dt>
+            <dd id="repository-value"></dd>
+          </div>
+          <div class="detail-row">
+            <dt>Project ID</dt>
+            <dd class="copyable-value">
+              <code id="project-id"></code>
+              <button id="copy-project-id" class="icon-copy" type="button" aria-label="Copy project ID" title="Copy project ID"><span aria-hidden="true"></span></button>
+            </dd>
+          </div>
+          <div class="detail-row">
+            <dt>Created</dt>
+            <dd><time id="created-at"></time></dd>
+          </div>
+        </dl>
+      </section>
+
+      <section class="detail-section" aria-labelledby="administrators-title">
+        <div class="section-heading">
+          <p class="eyebrow">Access</p>
+          <h2 id="administrators-title">Project administrators</h2>
+        </div>
+        <div>
+          <form id="add-administrator-form" class="add-administrator" hidden>
+            <label for="administrator-actor-id">
+              <span>Name or actor ID</span>
+              <input id="administrator-actor-id" type="search" autocomplete="off" placeholder="Search cached users" required>
+            </label>
+            <button id="add-administrator" class="button primary" type="submit" disabled>Add actor ID</button>
+          </form>
+          <p id="administrator-error" class="administrator-error" role="alert" hidden></p>
+          <div id="administrator-candidates" class="administrator-candidates" hidden></div>
+          <div id="administrator-list" class="administrator-list"></div>
+        </div>
+      </section>
+
+      <section id="member-management" class="detail-section" aria-labelledby="members-title" hidden>
+        <div class="section-heading">
+          <p class="eyebrow">Roles</p>
+          <h2 id="members-title">Project members</h2>
+        </div>
+        <div>
+          <p id="member-error" class="administrator-error" role="alert" hidden></p>
+          <div id="member-list" class="member-list"></div>
+        </div>
+      </section>
+
+      <section id="access-request-management" class="detail-section" aria-labelledby="access-requests-title" hidden>
+        <div class="section-heading">
+          <p class="eyebrow">Requests</p>
+          <h2 id="access-requests-title">Pending access</h2>
+        </div>
+        <div>
+          <p id="access-review-error" class="administrator-error" role="alert" hidden></p>
+          <div id="access-request-list" class="access-request-list"></div>
+        </div>
+      </section>
+
+      <section id="danger-zone" class="danger-zone" aria-labelledby="danger-zone-title" hidden>
+        <div>
+          <p class="eyebrow">Permanent action</p>
+          <h2 id="danger-zone-title">Delete project</h2>
+          <p>Remove this project and all memories, versions, feedback, and activity data.</p>
+        </div>
+        <button id="delete-project" class="button danger" type="button">Delete project</button>
+      </section>
+    </section>
+  </main>
+
+  <dialog id="delete-project-dialog" class="delete-dialog" aria-labelledby="delete-project-title">
+    <form id="delete-project-form">
+      <p class="eyebrow">Permanent action</p>
+      <h2 id="delete-project-title">Delete project</h2>
+      <p>Deleting <strong id="delete-project-name"></strong> removes all of its memories, versions, feedback, and activity counts.</p>
+      <label class="delete-confirmation" for="delete-project-confirmation">
+        <span>Type the project name to confirm</span>
+        <input id="delete-project-confirmation" type="text" autocomplete="off" required>
+      </label>
+      <p id="delete-project-error" class="delete-error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button id="cancel-project-delete" class="button quiet" type="button">Cancel</button>
+        <button id="confirm-project-delete" class="button danger" type="submit" disabled>Delete project</button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>

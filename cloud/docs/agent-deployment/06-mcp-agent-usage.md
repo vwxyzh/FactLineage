@@ -4,11 +4,12 @@
 
 Use MCP for FactLineage business operations. Do not write directly to PostgreSQL. Discover project IDs with `list_projects`; do not trust IDs copied from another environment.
 
+MCP consumes permissions already granted to the authenticated actor. It does not request access, review requests, manage project roles, delete projects, or run full reindex. When a project operation is denied, stop and ask the user to complete access governance in the FactLineage Web UI. See [Project Authorization and Access Request Design](../project-authorization-design.md).
+
 ## Tool surface
 
 | Tool | Purpose | Inputs |
 | --- | --- | --- |
-| `create_project` | Create project scope | unique name, optional repository URL |
 | `list_projects` | Discover project IDs | none |
 | `report_memory` | Store immutable memory and search projection | project ID, type, title, summary, details, references, agent display name |
 | `find_memories_by_title` | Find active exact-title matches before reporting | project ID, title |
@@ -58,14 +59,14 @@ Use a persistent process; a one-shot pipeline may close stdin before the proxy r
 2. `notifications/initialized`.
 3. `tools/list`.
 
-Require server `FactLineage.Cloud.Api` and all ten tools.
+Require server `FactLineage.Cloud.Api` and all nine tools.
 
 ## Project bootstrap
 
 1. Call `list_projects`.
 2. Reuse an exact existing project match.
-3. Otherwise call `create_project` once.
-4. Call `list_projects` again and persist the returned ID only as local environment metadata.
+3. If the project is absent, stop and ask the user to request access or create the project in the Web UI.
+4. After the user confirms completion, call `list_projects` again and persist the returned ID only as local environment metadata.
 
 Validated evidence, not a portable default:
 

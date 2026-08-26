@@ -76,11 +76,17 @@ POST authenticated `initialize` to `/mcp` with Accept `application/json, text/ev
 
 `tools/list` must contain:
 
-- `create_project`
 - `list_projects`
 - `report_memory`
+- `find_memories_by_title`
 - `search_memories`
 - `get_memory`
+- `revise_memory`
+- `delete_memory`
+- `submit_memory_feedback`
+- `get_memory_feedback_summary`
+
+It must not contain project creation, access-request, role-management, project-delete, or reindex tools.
 
 ## 8. Logs
 
@@ -94,7 +100,7 @@ Require application startup on port 8080 and no PostgreSQL schema, Search initia
 
 For code updates: run Release tests, choose a new immutable tag, deploy, verify active image/revision, then repeat health/auth/search/MCP checks.
 
-For index repair, call authenticated `POST /internal/reindex`; PostgreSQL remains authoritative.
+For index repair, call `POST /internal/reindex`; PostgreSQL remains authoritative. The caller must use a delegated user token for a configured global administrator; an authenticated non-global caller must receive 403. See [Project Authorization and Access Request Design](../project-authorization-design.md).
 
 ## 10. Cleanup
 

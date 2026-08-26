@@ -3,18 +3,26 @@
 
   const elements = {
     accountLabel: document.querySelector("#account-label"),
+    accessRequestDialog: document.querySelector("#access-request-dialog"),
+    accessRequestError: document.querySelector("#access-request-error"),
+    accessRequestForm: document.querySelector("#access-request-form"),
+    accessRequestMessage: document.querySelector("#access-request-message"),
+    accessRequestProjectName: document.querySelector("#access-request-project-name"),
+    accessRequestRole: document.querySelector("#access-request-role"),
     authPanel: document.querySelector("#auth-panel"),
-    cancelProjectDelete: document.querySelector("#cancel-project-delete"),
-    confirmProjectDelete: document.querySelector("#confirm-project-delete"),
-    deleteProjectConfirmation: document.querySelector("#delete-project-confirmation"),
-    deleteProjectDialog: document.querySelector("#delete-project-dialog"),
-    deleteProjectError: document.querySelector("#delete-project-error"),
-    deleteProjectForm: document.querySelector("#delete-project-form"),
-    deleteProjectName: document.querySelector("#delete-project-name"),
+    cancelAccessRequest: document.querySelector("#cancel-access-request"),
+    cancelNewProject: document.querySelector("#cancel-new-project"),
+    createProject: document.querySelector("#create-project"),
     emptyState: document.querySelector("#empty-state"),
     errorMessage: document.querySelector("#error-message"),
     errorPanel: document.querySelector("#error-panel"),
     filter: document.querySelector("#project-filter"),
+    newProjectButton: document.querySelector("#new-project-button"),
+    newProjectDialog: document.querySelector("#new-project-dialog"),
+    newProjectError: document.querySelector("#new-project-error"),
+    newProjectForm: document.querySelector("#new-project-form"),
+    newProjectName: document.querySelector("#new-project-name"),
+    newProjectRepository: document.querySelector("#new-project-repository"),
     projectCount: document.querySelector("#project-count"),
     refreshButton: document.querySelector("#refresh-button"),
     registry: document.querySelector("#registry"),
@@ -24,14 +32,14 @@
     signOutButton: document.querySelector("#sign-out-button"),
     stateDot: document.querySelector("#state-dot"),
     stateLabel: document.querySelector("#state-label"),
+    submitAccessRequest: document.querySelector("#submit-access-request"),
     template: document.querySelector("#project-row-template"),
     windowOptions: document.querySelectorAll('input[name="activity-window"]')
   };
 
   let authClient;
-  let canDeleteProjects = false;
   let discovery;
-  let projectPendingDeletion;
+  let projectPendingAccessRequest;
   let projects = [];
   const numberFormatter = new Intl.NumberFormat();
 
@@ -71,131 +79,41 @@
     setState("Unavailable", "error");
   }
 
-  function validRepositoryUrl(value) {
-    if (!value) return null;
-    try {
-      const url = new URL(value);
-      return url.protocol === "https:" || url.protocol === "http:" ? url : null;
-    } catch {
-      return null;
-    }
-  }
-
-  function formatCreatedAt(value) {
-    const date = new Date(value);
-    if (Number.isNaN(date.valueOf())) return { text: "Unknown", machine: "" };
-    return {
-      text: new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(date),
-      machine: date.toISOString()
-    };
-  }
-
-  async function copyProjectId(button, project) {
-    await navigator.clipboard.writeText(project.id);
-    button.dataset.copied = "true";
-    button.title = `${project.name} project ID copied`;
-    button.setAttribute("aria-label", `${project.name} project ID copied`);
-    window.setTimeout(() => {
-      delete button.dataset.copied;
-      button.title = `Copy ${project.name} project ID`;
-      button.setAttribute("aria-label", `Copy ${project.name} project ID`);
-    }, 1600);
-  }
-
-  function openDeleteDialog(project) {
-    projectPendingDeletion = project;
-    elements.deleteProjectName.textContent = project.name;
-    elements.deleteProjectConfirmation.value = "";
-    elements.deleteProjectError.hidden = true;
-    elements.confirmProjectDelete.disabled = true;
-    elements.deleteProjectDialog.showModal();
-    elements.deleteProjectConfirmation.focus();
-  }
-
-  function closeDeleteDialog() {
-    elements.deleteProjectDialog.close();
-    projectPendingDeletion = null;
-  }
-
-  async function deleteProject() {
-    if (!projectPendingDeletion || elements.deleteProjectConfirmation.value !== projectPendingDeletion.name) return;
-    setBusy(elements.confirmProjectDelete, true);
-    elements.deleteProjectError.hidden = true;
-    try {
-      const token = await acquireAccessToken();
-      if (!token) return;
-      const response = await fetch(`/v1/projects/${encodeURIComponent(projectPendingDeletion.id)}`, {
-        method: "DELETE",
-        headers: { Authorization: `Bearer ${token}` }
-      });
-      if (!response.ok) {
-        const problem = await response.json().catch(() => null);
-        throw new Error(problem?.title || `Project deletion failed with status ${response.status}.`);
-      }
-
-      const deletedProjectId = projectPendingDeletion.id;
-      const pending = response.status === 202;
-      closeDeleteDialog();
-      projects = projects.filter((project) => project.id !== deletedProjectId);
-      elements.projectCount.textContent = String(projects.length);
-      renderProjects();
-      setState(pending ? "Deletion queued" : "Project deleted", "ready");
-    } catch (error) {
-      elements.deleteProjectError.textContent = error?.message || "The project could not be deleted.";
-      elements.deleteProjectError.hidden = false;
-    } finally {
-      setBusy(elements.confirmProjectDelete, false);
-    }
-  }
-
   function renderProjects() {
     const filter = elements.filter.value.trim().toLocaleLowerCase();
-    const visible = projects.filter((project) =>
-      [project.name, project.repositoryUrl, project.id]
-        .filter(Boolean)
-        .some((value) => String(value).toLocaleLowerCase().includes(filter)));
+    const visible = projects.filter((project) => project.name.toLocaleLowerCase().includes(filter));
 
     elements.rows.replaceChildren();
     for (const project of visible) {
       const row = elements.template.content.cloneNode(true);
-      row.querySelector(".project-name").textContent = project.name;
-      const copyButton = row.querySelector(".copy-project-id");
-      copyButton.title = `Copy ${project.name} project ID`;
-      copyButton.setAttribute("aria-label", `Copy ${project.name} project ID`);
-      copyButton.addEventListener("click", () => copyProjectId(copyButton, project).catch(showError));
-      const deleteButton = row.querySelector(".delete-project");
-      if (canDeleteProjects) {
-        deleteButton.hidden = false;
-        deleteButton.setAttribute("aria-label", `Delete ${project.name}`);
-        deleteButton.addEventListener("click", () => openDeleteDialog(project));
-      }
-      row.querySelector(".total-memories").textContent = numberFormatter.format(project.totalMemories);
-      row.querySelector(".memories-reported").textContent = numberFormatter.format(project.memoriesReported);
-      row.querySelector(".memories-revised").textContent = numberFormatter.format(project.memoriesRevised);
-      row.querySelector(".searches").textContent = numberFormatter.format(project.searches);
-      row.querySelector(".feedback-submitted").textContent = numberFormatter.format(project.feedbackSubmitted);
-
-      const repositoryValue = row.querySelector(".repository-value");
-      const repositoryUrl = validRepositoryUrl(project.repositoryUrl);
-      if (repositoryUrl) {
-        const link = document.createElement("a");
-        link.className = "repository-link";
-        link.href = repositoryUrl.href;
-        link.target = "_blank";
-        link.rel = "noreferrer";
-        link.textContent = project.repositoryUrl;
-        repositoryValue.append(link);
+      const projectLink = row.querySelector(".project-link");
+      const noAccess = row.querySelector(".project-no-access");
+      if (project.hasAccess) {
+        row.querySelector(".project-name").textContent = project.name;
+        projectLink.href = `/projects/detail/?id=${encodeURIComponent(project.id)}`;
       } else {
-        const empty = document.createElement("span");
-        empty.className = "repository-empty";
-        empty.textContent = "Not provided";
-        repositoryValue.append(empty);
+        projectLink.hidden = true;
+        noAccess.hidden = false;
+        row.querySelector(".project-name-plain").textContent = project.name;
+        const requestButton = row.querySelector(".request-access");
+        if (project.accessRequestStatus === "pending") {
+          requestButton.textContent = "Pending · Withdraw";
+          requestButton.addEventListener("click", () => withdrawAccessRequest(project));
+        } else {
+          requestButton.textContent = project.accessRequestStatus === "rejected" ? "Request again" : "Request access";
+          requestButton.addEventListener("click", () => openAccessRequestDialog(project));
+        }
+      }
+      for (const [selector, value] of [
+        [".total-memories", project.totalMemories],
+        [".memories-reported", project.memoriesReported],
+        [".memories-revised", project.memoriesRevised],
+        [".searches", project.searches],
+        [".feedback-submitted", project.feedbackSubmitted]
+      ]) {
+        row.querySelector(selector).textContent = project.hasAccess ? numberFormatter.format(value) : "—";
       }
 
-      const created = formatCreatedAt(project.createdAt);
-      const time = row.querySelector(".created-at");
-      time.textContent = `Created ${created.text}`;
-      time.dateTime = created.machine;
       elements.rows.append(row);
     }
 
@@ -229,21 +147,34 @@
 
     const selectedWindow = document.querySelector('input[name="activity-window"]:checked');
     const hours = selectedWindow?.value || "168";
-    const response = await fetch(`/v1/projects/activity-summary?hours=${encodeURIComponent(hours)}`, {
-      headers: { Authorization: `Bearer ${token}` }
+    const headers = { Authorization: `Bearer ${token}` };
+    const [directoryResponse, activityResponse] = await Promise.all([
+      fetch("/v1/projects", { headers }),
+      fetch(`/v1/projects/activity-summary?hours=${encodeURIComponent(hours)}`, { headers })
+    ]);
+    if (!directoryResponse.ok) throw new Error(`Project directory failed with status ${directoryResponse.status}.`);
+    if (!activityResponse.ok) throw new Error(`Project activity failed with status ${activityResponse.status}.`);
+    const directory = await directoryResponse.json();
+    const activity = await activityResponse.json();
+    const activityByProject = new Map(activity.projects.map(summary => [summary.project.id, summary]));
+    projects = directory.map((entry) => {
+      const summary = activityByProject.get(entry.id);
+      return {
+        id: entry.id,
+        name: entry.name,
+        role: entry.role,
+        isGlobalAdministrator: entry.isGlobalAdministrator,
+        accessRequestId: entry.accessRequestId,
+        accessRequestStatus: entry.accessRequestStatus,
+        hasAccess: entry.isGlobalAdministrator || Boolean(entry.role),
+        totalMemories: summary?.totalMemories || 0,
+        memoriesReported: summary?.memoriesReported || 0,
+        memoriesRevised: summary?.memoriesRevised || 0,
+        searches: summary?.searches || 0,
+        feedbackSubmitted: summary?.feedbackSubmitted || 0
+      };
     });
-    if (!response.ok) throw new Error(`Project request failed with status ${response.status}.`);
-
-    const activity = await response.json();
-    canDeleteProjects = activity.canDeleteProjects === true;
-    projects = activity.projects.map((summary) => ({
-      ...summary.project,
-      totalMemories: summary.totalMemories,
-      memoriesReported: summary.memoriesReported,
-      memoriesRevised: summary.memoriesRevised,
-      searches: summary.searches,
-      feedbackSubmitted: summary.feedbackSubmitted
-    }));
+    elements.newProjectButton.hidden = false;
     projects.sort((left, right) => new Date(right.createdAt) - new Date(left.createdAt));
     elements.projectCount.textContent = String(projects.length);
     elements.registry.hidden = false;
@@ -258,6 +189,102 @@
     } catch (error) {
       showError(error);
       setBusy(elements.signInButton, false);
+    }
+  }
+
+  function openNewProjectDialog() {
+    elements.newProjectName.value = "";
+    elements.newProjectRepository.value = "";
+    elements.newProjectError.hidden = true;
+    elements.newProjectDialog.showModal();
+    elements.newProjectName.focus();
+  }
+
+  function closeNewProjectDialog() {
+    elements.newProjectDialog.close();
+  }
+
+  async function createProject() {
+    setBusy(elements.createProject, true);
+    elements.newProjectError.hidden = true;
+    try {
+      const token = await acquireAccessToken();
+      if (!token) return;
+      const response = await fetch("/v1/projects", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: elements.newProjectName.value,
+          repositoryUrl: elements.newProjectRepository.value || null
+        })
+      });
+      if (!response.ok) {
+        const problem = await response.json().catch(() => null);
+        throw new Error(problem?.title || `Project creation failed with status ${response.status}.`);
+      }
+      const project = await response.json();
+      window.location.assign(`/projects/detail/?id=${encodeURIComponent(project.id)}`);
+    } catch (error) {
+      elements.newProjectError.textContent = error?.message || "The project could not be created.";
+      elements.newProjectError.hidden = false;
+    } finally {
+      setBusy(elements.createProject, false);
+    }
+  }
+
+  function openAccessRequestDialog(project) {
+    projectPendingAccessRequest = project;
+    elements.accessRequestProjectName.textContent = project.name;
+    elements.accessRequestRole.value = "reader";
+    elements.accessRequestMessage.value = "";
+    elements.accessRequestError.hidden = true;
+    elements.accessRequestDialog.showModal();
+  }
+
+  function closeAccessRequestDialog() {
+    elements.accessRequestDialog.close();
+    projectPendingAccessRequest = null;
+  }
+
+  async function submitAccessRequest() {
+    if (!projectPendingAccessRequest) return;
+    setBusy(elements.submitAccessRequest, true);
+    elements.accessRequestError.hidden = true;
+    try {
+      const token = await acquireAccessToken();
+      if (!token) return;
+      const response = await fetch(`/v1/projects/${encodeURIComponent(projectPendingAccessRequest.id)}/access-requests`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ requestedRole: elements.accessRequestRole.value, message: elements.accessRequestMessage.value })
+      });
+      if (!response.ok) {
+        const problem = await response.json().catch(() => null);
+        throw new Error(problem?.title || `Access request failed with status ${response.status}.`);
+      }
+      closeAccessRequestDialog();
+      await loadProjects();
+    } catch (error) {
+      elements.accessRequestError.textContent = error?.message || "Access could not be requested.";
+      elements.accessRequestError.hidden = false;
+    } finally {
+      setBusy(elements.submitAccessRequest, false);
+    }
+  }
+
+  async function withdrawAccessRequest(project) {
+    if (!project.accessRequestId) return;
+    try {
+      const token = await acquireAccessToken();
+      if (!token) return;
+      const response = await fetch(`/v1/projects/${encodeURIComponent(project.id)}/access-requests/${encodeURIComponent(project.accessRequestId)}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      if (!response.ok) throw new Error(`Access request withdrawal failed with status ${response.status}.`);
+      await loadProjects();
+    } catch (error) {
+      showError(error);
     }
   }
 
@@ -294,17 +321,17 @@
   }
 
   elements.filter.addEventListener("input", renderProjects);
-  elements.deleteProjectConfirmation.addEventListener("input", () => {
-    elements.confirmProjectDelete.disabled = elements.deleteProjectConfirmation.value !== projectPendingDeletion?.name;
-  });
-  elements.deleteProjectForm.addEventListener("submit", (event) => {
+  elements.newProjectButton.addEventListener("click", openNewProjectDialog);
+  elements.newProjectForm.addEventListener("submit", (event) => {
     event.preventDefault();
-    deleteProject();
+    createProject();
   });
-  elements.cancelProjectDelete.addEventListener("click", closeDeleteDialog);
-  elements.deleteProjectDialog.addEventListener("close", () => {
-    projectPendingDeletion = null;
+  elements.cancelNewProject.addEventListener("click", closeNewProjectDialog);
+  elements.accessRequestForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+    submitAccessRequest();
   });
+  elements.cancelAccessRequest.addEventListener("click", closeAccessRequestDialog);
   for (const option of elements.windowOptions) {
     option.addEventListener("change", () => loadProjects().catch(showError));
   }

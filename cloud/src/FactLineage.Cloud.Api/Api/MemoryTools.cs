@@ -8,24 +8,13 @@ namespace FactLineage.Cloud.Api.Api;
 [McpServerToolType]
 public sealed class MemoryTools(MemoryApplication application, IHttpContextAccessor httpContextAccessor)
 {
-    [McpServerTool(Name = "create_project")]
-    [Description("Creates a FactLineage project used to scope memories and searches.")]
-    public Task<ProjectRecord> CreateProjectAsync(
-        [Description("Unique project name.")] string name,
-        [Description("Optional source repository URL.")] string? repositoryUrl = null,
-        CancellationToken cancellationToken = default) =>
-        application.CreateProjectAsync(
-            new CreateProjectRequest(name, repositoryUrl),
-            ActorIdentity.FromClaims(httpContextAccessor.HttpContext?.User),
-            cancellationToken);
-
     [McpServerTool(Name = "list_projects")]
-    [Description("Lists FactLineage projects and their identifiers.")]
+    [Description("Lists only projects where the authenticated actor already has reader-or-higher access.")]
     public Task<IReadOnlyList<ProjectRecord>> ListProjectsAsync(CancellationToken cancellationToken = default) =>
-        application.ListProjectsAsync(cancellationToken);
+        application.ListAuthorizedProjectsAsync(ActorIdentity.FromClaims(httpContextAccessor.HttpContext?.User), cancellationToken);
 
     [McpServerTool(Name = "report_memory")]
-    [Description("Creates a project memory and indexes its current version for semantic search.")]
+    [Description("Creates a project memory and indexes its current version for semantic search. Requires editor, project administrator, or global administrator access.")]
     public Task<MemoryWriteResult> ReportMemoryAsync(
         [Description("Project identifier.")] Guid projectId,
         [Description("Memory report including type, title, summary, details, code references, and agentName. Legacy createdBy is accepted as the agent display label.")] ReportMemoryRequest request,
@@ -37,32 +26,32 @@ public sealed class MemoryTools(MemoryApplication application, IHttpContextAcces
             cancellationToken);
 
     [McpServerTool(Name = "search_memories")]
-    [Description("Searches current memory versions within one project using keyword, vector, and semantic retrieval. Scores are provider-specific relevance signals, not normalized quality ratings; a low score alone must not trigger irrelevant feedback.")]
+    [Description("Searches current memory versions within one authorized project. Requires reader-or-higher access. Scores are provider-specific relevance signals, not normalized quality ratings; a low score alone must not trigger irrelevant feedback.")]
     public Task<IReadOnlyList<MemorySearchResult>> SearchMemoriesAsync(
         [Description("Project identifier.")] Guid projectId,
         [Description("Natural-language search query.")] string query,
         [Description("Optional feature, api, or decision filter.")] string? type = null,
         [Description("Maximum number of results from 1 through 100.")] int limit = 10,
         CancellationToken cancellationToken = default) =>
-        application.SearchAsync(projectId, query, type, limit, cancellationToken);
+        application.SearchAsync(projectId, query, type, limit, ActorIdentity.FromClaims(httpContextAccessor.HttpContext?.User), cancellationToken);
 
     [McpServerTool(Name = "find_memories_by_title")]
-    [Description("Finds active memories in one project whose trimmed title exactly matches the requested title, ignoring case. Use this before reporting a memory to detect duplicates; an empty result means no exact title match.")]
+    [Description("Finds active memories in one authorized project whose trimmed title exactly matches the requested title, ignoring case. Requires reader-or-higher access. Use this before reporting a memory to detect duplicates; an empty result means no exact title match.")]
     public Task<IReadOnlyList<MemoryTitleMatch>> FindMemoriesByTitleAsync(
         [Description("Project identifier.")] Guid projectId,
         [Description("Exact memory title to match after trimming, ignoring case.")] string title,
         CancellationToken cancellationToken = default) =>
-        application.FindByTitleAsync(projectId, title, cancellationToken);
+        application.FindByTitleAsync(projectId, title, ActorIdentity.FromClaims(httpContextAccessor.HttpContext?.User), cancellationToken);
 
     [McpServerTool(Name = "get_memory")]
-    [Description("Gets the current immutable version of a memory and its code references.")]
+    [Description("Gets the current immutable version of a memory and its code references. Requires reader-or-higher project access.")]
     public Task<MemoryRecord> GetMemoryAsync(
         [Description("Memory identifier.")] Guid memoryId,
         CancellationToken cancellationToken) =>
-        application.GetAsync(memoryId, cancellationToken);
+        application.GetAsync(memoryId, ActorIdentity.FromClaims(httpContextAccessor.HttpContext?.User), cancellationToken);
 
     [McpServerTool(Name = "revise_memory")]
-    [Description("Appends an immutable memory version. Only its original reporter, a project owner or editor, or a configured global FactLineage administrator may revise it.")]
+    [Description("Appends an immutable memory version. Requires editor, project administrator, or global administrator access; original reporter identity does not bypass current role.")]
     public Task<MemoryWriteResult> ReviseMemoryAsync(
         [Description("Memory identifier.")] Guid memoryId,
         [Description("Revision including summary, details, code references, and agentName. Legacy createdBy is accepted as the agent display label.")] ReviseMemoryRequest request,
@@ -74,7 +63,7 @@ public sealed class MemoryTools(MemoryApplication application, IHttpContextAcces
             cancellationToken);
 
     [McpServerTool(Name = "delete_memory")]
-    [Description("Soft-deletes a memory. Only its original reporter, a project owner, or a configured global FactLineage administrator may delete it.")]
+    [Description("Soft-deletes a memory. Requires project administrator or global administrator access.")]
     public Task<MemoryDeletionResult> DeleteMemoryAsync(
         [Description("Memory identifier.")] Guid memoryId,
         [Description("Optional deletion reason, up to 1000 characters.")] string? reason = null,
@@ -86,7 +75,7 @@ public sealed class MemoryTools(MemoryApplication application, IHttpContextAcces
             cancellationToken);
 
     [McpServerTool(Name = "submit_memory_feedback")]
-    [Description("Submits or replaces the authenticated caller's quality feedback for one immutable memory version.")]
+    [Description("Submits or replaces the authenticated caller's quality feedback for one immutable memory version. Requires reader-or-higher project access.")]
     public Task<MemoryFeedbackResult> SubmitMemoryFeedbackAsync(
         [Description("Memory identifier.")] Guid memoryId,
         [Description("Immutable memory version number.")] int version,
@@ -103,10 +92,10 @@ public sealed class MemoryTools(MemoryApplication application, IHttpContextAcces
             cancellationToken);
 
     [McpServerTool(Name = "get_memory_feedback_summary")]
-    [Description("Gets aggregate quality signals and review state for one immutable memory version.")]
+    [Description("Gets aggregate quality signals and review state for one immutable memory version. Requires reader-or-higher project access.")]
     public Task<MemoryFeedbackSummary> GetMemoryFeedbackSummaryAsync(
         [Description("Memory identifier.")] Guid memoryId,
         [Description("Immutable memory version number.")] int version,
         CancellationToken cancellationToken = default) =>
-        application.GetFeedbackSummaryAsync(memoryId, version, cancellationToken);
+        application.GetFeedbackSummaryAsync(memoryId, version, ActorIdentity.FromClaims(httpContextAccessor.HttpContext?.User), cancellationToken);
 }

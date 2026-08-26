@@ -62,6 +62,7 @@
         <div class="project-total">
           <span class="summary-label">Registered projects</span>
           <strong id="project-count">0</strong>
+          <button id="new-project-button" class="button primary" type="button" hidden>New project</button>
         </div>
         <div class="registry-controls">
           <fieldset class="window-control">
@@ -74,7 +75,7 @@
           </fieldset>
           <label class="filter-control" for="project-filter">
             <span>Filter</span>
-            <input id="project-filter" type="search" autocomplete="off" placeholder="Name, repository, or ID">
+            <input id="project-filter" type="search" autocomplete="off" placeholder="Project name">
           </label>
         </div>
       </div>
@@ -84,7 +85,6 @@
           <thead>
             <tr>
               <th scope="col">Project</th>
-              <th scope="col">Repository</th>
               <th scope="col" class="numeric-heading">Total memories</th>
               <th scope="col" class="numeric-heading">Reported</th>
               <th scope="col" class="numeric-heading">Revisions</th>
@@ -99,19 +99,46 @@
     </section>
   </main>
 
-  <dialog id="delete-project-dialog" class="delete-dialog" aria-labelledby="delete-project-title">
-    <form id="delete-project-form">
-      <p class="eyebrow">Permanent action</p>
-      <h2 id="delete-project-title">Delete project</h2>
-      <p>Deleting <strong id="delete-project-name"></strong> removes all of its memories, versions, feedback, and activity counts.</p>
-      <label class="delete-confirmation" for="delete-project-confirmation">
-        <span>Type the project name to confirm</span>
-        <input id="delete-project-confirmation" type="text" autocomplete="off" required>
+  <dialog id="access-request-dialog" class="access-request-dialog" aria-labelledby="access-request-title">
+    <form id="access-request-form">
+      <p class="eyebrow">Project access</p>
+      <h2 id="access-request-title">Request access</h2>
+      <p>Request access to <strong id="access-request-project-name"></strong>.</p>
+      <label for="access-request-role">
+        <span>Requested role</span>
+        <select id="access-request-role">
+          <option value="reader">Reader</option>
+          <option value="editor">Editor</option>
+        </select>
       </label>
-      <p id="delete-project-error" class="delete-error" role="alert" hidden></p>
+      <label for="access-request-message">
+        <span>Message</span>
+        <textarea id="access-request-message" rows="4" maxlength="1000" placeholder="Why do you need access?"></textarea>
+      </label>
+      <p id="access-request-error" class="request-error" role="alert" hidden></p>
       <div class="dialog-actions">
-        <button id="cancel-project-delete" class="button quiet" type="button">Cancel</button>
-        <button id="confirm-project-delete" class="button danger" type="submit" disabled>Delete project</button>
+        <button id="cancel-access-request" class="button quiet" type="button">Cancel</button>
+        <button id="submit-access-request" class="button primary" type="submit">Submit request</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="new-project-dialog" class="access-request-dialog" aria-labelledby="new-project-title">
+    <form id="new-project-form">
+      <p class="eyebrow">Signed-in user</p>
+      <h2 id="new-project-title">New project</h2>
+      <label for="new-project-name">
+        <span>Project name</span>
+        <input id="new-project-name" type="text" autocomplete="off" maxlength="200" required>
+      </label>
+      <label for="new-project-repository">
+        <span>Repository URL</span>
+        <input id="new-project-repository" type="url" autocomplete="off" placeholder="https://github.com/organization/repository">
+      </label>
+      <p id="new-project-error" class="request-error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button id="cancel-new-project" class="button quiet" type="button">Cancel</button>
+        <button id="create-project" class="button primary" type="submit">Create project</button>
       </div>
     </form>
   </dialog>
@@ -119,17 +146,14 @@
   <template id="project-row-template">
     <tr>
       <td data-cell="Project">
-        <span class="project-heading">
+        <a class="project-link" href="">
           <strong class="project-name"></strong>
-          <button class="copy-project-id" type="button" title="Copy project ID" aria-label="Copy project ID">
-            <span class="copy-icon" aria-hidden="true"></span>
-          </button>
-          <button class="delete-project" type="button" hidden>Delete</button>
-        </span>
-      </td>
-      <td data-cell="Repository" class="repository-cell">
-        <span class="repository-value"></span>
-        <time class="created-at"></time>
+          <span class="project-link-arrow" aria-hidden="true">→</span>
+        </a>
+        <div class="project-no-access" hidden>
+          <strong class="project-name-plain"></strong>
+          <button class="button request-access" type="button">Request access</button>
+        </div>
       </td>
       <td data-cell="Total memories" class="metric-value total-memories"></td>
       <td data-cell="Reported" class="metric-value memories-reported"></td>

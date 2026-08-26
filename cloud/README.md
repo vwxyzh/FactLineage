@@ -84,6 +84,12 @@ Running the API locally requires the `Cloud__*` configuration values used in [ap
 
 ## Endpoints
 
+> **Authorization status:** the service enforces the reader/editor/project-admin/global-admin model specified in [Project Authorization and Access Request Design](docs/project-authorization-design.md), including no-role access requests, project-admin deletion, role management, and global-only reindex.
+
+Access requests, approvals, project role changes, project deletion, and full reindex are human-operated Web workflows. MCP only performs project-memory operations using permissions that have already been granted; it never requests or changes access.
+
+Any authenticated delegated user can create a project from `/projects/`; the creator becomes its initial project administrator. Project creation is intentionally absent from MCP.
+
 | Operation | Endpoint |
 | --- | --- |
 | Browse registered projects | `GET /projects/` |
@@ -92,6 +98,8 @@ Running the API locally requires the `Cloud__*` configuration values used in [ap
 | Create project | `POST /v1/projects` |
 | List projects | `GET /v1/projects` |
 | Delete project | `DELETE /v1/projects/{projectId}` |
+| Add project administrator | `POST /v1/projects/{projectId}/administrators` |
+| Remove project administrator | `DELETE /v1/projects/{projectId}/administrators?actorId={actorId}` |
 | Report memory | `POST /v1/projects/{projectId}/memories` |
 | Revise memory | `POST /v1/memories/{memoryId}/versions` |
 | Get memory | `GET /v1/memories/{memoryId}` |
@@ -104,15 +112,27 @@ Running the API locally requires the `Cloud__*` configuration values used in [ap
 | Rebuild search index | `POST /internal/reindex` |
 | MCP Streamable HTTP | `/mcp` |
 
-Except for `/health`, documentation, and instance discovery, all endpoints require an Entra bearer token. The MCP server exposes `create_project`, `list_projects`, `report_memory`, `find_memories_by_title`, `search_memories`, `get_memory`, `revise_memory`, `delete_memory`, `submit_memory_feedback`, and `get_memory_feedback_summary`.
+Except for `/health`, documentation, and instance discovery, all endpoints require an Entra bearer token. The MCP server exposes `list_projects`, `report_memory`, `find_memories_by_title`, `search_memories`, `get_memory`, `revise_memory`, `delete_memory`, `submit_memory_feedback`, and `get_memory_feedback_summary`. It exposes no access-governance tools.
 
 Memory deletion is a soft delete. The original reporter, a project owner, or an actor listed in `globalAdministratorActorIds` may delete a memory. Deleted memories are hidden immediately from reads and search hydration, while Azure AI Search document removal runs through the durable indexing worker.
 
-Project deletion is restricted to actors listed in `globalAdministratorActorIds`. The project is hidden and blocks new writes immediately, its memories enter the durable Search deletion queue, and PostgreSQL hard-deletes the project through cascading relationships only after every Search document has been removed.
+Project deletion is restricted to project administrators and actors listed in `globalAdministratorActorIds`. The project is hidden and blocks new writes immediately, its memories enter the durable Search deletion queue, and PostgreSQL hard-deletes the project through cascading relationships only after every Search document has been removed.
+
+The projects page lists each project's `owner` members and configured global administrators as project administrators. When an administrator loads the page, the service records the display-name claim from that validated Entra token and shows it on later reads. Administrators who have not visited yet fall back to a shortened subject ID. The copy action always copies the complete trusted `<tenantId>:<subjectId>` value, and authorization never relies on the display name.
+
+The `/projects/` registry is intentionally limited to project names and activity statistics. Selecting a project opens `/projects/detail/?id={projectId}`, where repository metadata, project ID, creation time, administrator identities, copy actions, and the global-admin deletion workflow are shown.
+
+Project owners and configured global administrators can add project owners by trusted `<tenantId>:<subjectId>` actor ID from the detail page. Configured global administrators remain configuration-owned and cannot be removed through project membership APIs. Project-owner removal is serialized under a project lock and is rejected unless at least three owners exist, ensuring every successful removal leaves at least two project owners; the initial one-owner bootstrap state must add administrators before any removal.
+
+The detail page supports reader/editor/project-administrator role changes and a human access-request approval queue. See [Project Authorization and Access Request Design](docs/project-authorization-design.md).
+
+The administrator form can search cached `actor_profiles` by display name or actor ID. This finds users who have already authenticated to FactLineage and excludes existing project owners. A complete actor ID can still be entered directly. Searching the full Entra tenant would additionally require Microsoft Graph application permission such as `User.Read.All`, which is intentionally not required by this deployment.
 
 Memory revision appends an immutable version. The original reporter, a project owner or editor, or an actor listed in `globalAdministratorActorIds` may revise a memory.
 
 Feedback is scoped to an immutable memory version. Actor identity comes from the validated Entra token, not from tool or request input. Negative reasons `incorrect`, `stale`, and `missing_evidence` set `needsReview`; `irrelevant` records retrieval quality without asserting that the memory is wrong. Feedback does not change search ranking.
+
+Full reindex is a global-administrator Web operation. The request durably marks every active current memory version `pending` and returns immediately; the existing background indexing worker performs and retries the rebuild.
 
 The Entra application must expose a delegated `access_as_user` scope. A signed-in developer can request a short-lived token with:
 

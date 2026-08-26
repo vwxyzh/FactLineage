@@ -24,6 +24,18 @@ public sealed class MemoryApplicationTests
     }
 
     [Fact]
+    public async Task CreateProject_AllowsAnyAuthenticatedActor()
+    {
+        var repository = new FakeRepository();
+        var application = new MemoryApplication(repository, new FakeSearchIndex(), new FakeEmbeddingService(), CreateGlobalAdministrators(), NullLogger<MemoryApplication>.Instance);
+
+        var project = await application.CreateProjectAsync(new CreateProjectRequest("Project", null), "tenant:member", CancellationToken.None);
+
+        Assert.Equal("Project", project.Name);
+        Assert.Equal("tenant:member", repository.LastProjectActorId);
+    }
+
+    [Fact]
     public async Task Report_PersistsMemoryWithoutCallingEmbeddingOrSearchIndex()
     {
         var repository = new FakeRepository();
@@ -34,13 +46,29 @@ public sealed class MemoryApplicationTests
         var result = await application.ReportAsync(
             repository.ProjectId,
             new ReportMemoryRequest("feature", "Login", "Issues a token.", null, [new CodeReference("Login.cs", "Login", 1, 2)], "test"),
-            "tenant:actor",
+            "tenant:editor",
             CancellationToken.None);
 
         Assert.Equal("pending", result.IndexingStatus);
         Assert.Equal(result.Memory, await repository.GetMemoryAsync(result.Memory.MemoryId, CancellationToken.None));
         Assert.Equal(0, embeddings.CallCount);
         Assert.Equal(0, search.UpsertCallCount);
+    }
+
+    [Theory]
+    [InlineData("tenant:reader", "PROJECT_READER_WRITE_FORBIDDEN")]
+    [InlineData("tenant:member", "PROJECT_NOT_FOUND")]
+    public async Task Report_RejectsActorsWithoutWriteAccess(string actorId, string expectedCode)
+    {
+        var application = new MemoryApplication(new FakeRepository(), new FakeSearchIndex(), new FakeEmbeddingService(), CreateGlobalAdministrators(), NullLogger<MemoryApplication>.Instance);
+
+        var exception = await Assert.ThrowsAsync<DomainException>(() => application.ReportAsync(
+            Guid.NewGuid(),
+            new ReportMemoryRequest("feature", "Denied", "Denied.", null, [], AgentName: "test"),
+            actorId,
+            CancellationToken.None));
+
+        Assert.Equal(expectedCode, exception.Code);
     }
 
     [Fact]
@@ -56,7 +84,7 @@ public sealed class MemoryApplicationTests
         var search = new FakeSearchIndex { SearchHits = [new SearchHit(memory.MemoryId, 0.75)] };
         var application = new MemoryApplication(repository, search, new ThrowingEmbeddingService(), CreateGlobalAdministrators(), NullLogger<MemoryApplication>.Instance);
 
-        var result = Assert.Single(await application.SearchAsync(repository.ProjectId, "authentication", null, 10, CancellationToken.None));
+        var result = Assert.Single(await application.SearchAsync(repository.ProjectId, "authentication", null, 10, "tenant:reader", CancellationToken.None));
 
         Assert.Equal(memory.MemoryId, result.Memory.MemoryId);
         Assert.Null(search.LastSearchEmbedding);
@@ -79,7 +107,7 @@ public sealed class MemoryApplicationTests
         var search = new FakeSearchIndex { SearchHits = [new SearchHit(memory.MemoryId, 0.5)] };
         var application = new MemoryApplication(repository, search, new FakeEmbeddingService(), CreateGlobalAdministrators(), NullLogger<MemoryApplication>.Instance);
 
-        var result = await application.SearchAsync(repository.ProjectId, "search", null, 10, CancellationToken.None);
+        var result = await application.SearchAsync(repository.ProjectId, "search", null, 10, "tenant:reader", CancellationToken.None);
 
         Assert.Single(result);
         Assert.Equal(memory.MemoryId, result[0].Memory.MemoryId);
@@ -103,7 +131,7 @@ public sealed class MemoryApplicationTests
             CancellationToken.None);
         var application = new MemoryApplication(repository, new FakeSearchIndex(), new FakeEmbeddingService(), CreateGlobalAdministrators(), NullLogger<MemoryApplication>.Instance);
 
-        var matches = await application.FindByTitleAsync(repository.ProjectId, "  LOGIN FLOW  ", CancellationToken.None);
+        var matches = await application.FindByTitleAsync(repository.ProjectId, "  LOGIN FLOW  ", "tenant:reader", CancellationToken.None);
 
         Assert.Equal(2, matches.Count);
         Assert.Contains(matches, match => match.MemoryId == first.MemoryId);
@@ -119,7 +147,7 @@ public sealed class MemoryApplicationTests
         var application = new MemoryApplication(repository, new FakeSearchIndex(), new FakeEmbeddingService(), CreateGlobalAdministrators(), NullLogger<MemoryApplication>.Instance);
 
         var exception = await Assert.ThrowsAsync<DomainException>(() =>
-            application.FindByTitleAsync(repository.ProjectId, "  ", CancellationToken.None));
+            application.FindByTitleAsync(repository.ProjectId, "  ", "tenant:reader", CancellationToken.None));
 
         Assert.Equal("INVALID_MEMORY_TITLE", exception.Code);
         Assert.Equal(0, repository.SearchCount);
@@ -131,7 +159,7 @@ public sealed class MemoryApplicationTests
         var repository = new FakeRepository();
         var application = new MemoryApplication(repository, new FakeSearchIndex(), new FakeEmbeddingService(), CreateGlobalAdministrators(), NullLogger<MemoryApplication>.Instance);
 
-        var result = await application.GetProjectActivitySummaryAsync(24, "tenant:member", CancellationToken.None);
+        var result = await application.GetProjectActivitySummaryAsync(24, "tenant:owner", null, CancellationToken.None);
 
         Assert.InRange(result.To - result.From, TimeSpan.FromHours(24), TimeSpan.FromHours(24));
         Assert.False(result.CanDeleteProjects);
@@ -148,7 +176,7 @@ public sealed class MemoryApplicationTests
         var application = new MemoryApplication(new FakeRepository(), new FakeSearchIndex(), new FakeEmbeddingService(), CreateGlobalAdministrators(), NullLogger<MemoryApplication>.Instance);
 
         var exception = await Assert.ThrowsAsync<DomainException>(() =>
-            application.GetProjectActivitySummaryAsync(hours, "tenant:member", CancellationToken.None));
+            application.GetProjectActivitySummaryAsync(hours, "tenant:member", null, CancellationToken.None));
 
         Assert.Equal("INVALID_ACTIVITY_WINDOW", exception.Code);
     }
@@ -159,23 +187,239 @@ public sealed class MemoryApplicationTests
         var repository = new FakeRepository();
         var application = new MemoryApplication(repository, new FakeSearchIndex(), new FakeEmbeddingService(), CreateGlobalAdministrators(["tenant:administrator"]), NullLogger<MemoryApplication>.Instance);
 
-        var administrator = await application.GetProjectActivitySummaryAsync(24, "tenant:administrator", CancellationToken.None);
-        var member = await application.GetProjectActivitySummaryAsync(24, "tenant:member", CancellationToken.None);
+        var administrator = await application.GetProjectActivitySummaryAsync(24, "tenant:administrator", null, CancellationToken.None);
+        var member = await application.GetProjectActivitySummaryAsync(24, "tenant:member", null, CancellationToken.None);
 
         Assert.True(administrator.CanDeleteProjects);
         Assert.False(member.CanDeleteProjects);
     }
 
     [Fact]
-    public async Task DeleteProject_AllowsOnlyConfiguredGlobalAdministrator()
+    public async Task GetProjectActivitySummary_ReturnsProjectAdministratorActorIds()
     {
-        var repository = new FakeRepository();
+        var repository = new FakeRepository
+        {
+            ActivitySummaries = [new ProjectActivitySummary(
+                new ProjectRecord(Guid.NewGuid(), "Project", null, DateTimeOffset.UtcNow),
+                1, 1, 0, 0, 0, false, false,
+                [new ProjectAdministrator("tenant:owner", "Owner Name", true, false)])]
+        };
+        var application = new MemoryApplication(repository, new FakeSearchIndex(), new FakeEmbeddingService(), CreateGlobalAdministrators(), NullLogger<MemoryApplication>.Instance);
+
+        var result = await application.GetProjectActivitySummaryAsync(24, "tenant:owner", null, CancellationToken.None);
+
+        var owner = Assert.Single(Assert.Single(result.Projects).Administrators);
+        Assert.Equal("tenant:owner", owner.ActorId);
+        Assert.Equal("Owner Name", owner.DisplayName);
+    }
+
+    [Fact]
+    public async Task GetProjectActivitySummary_IncludesNamedGlobalAdministrators()
+    {
+        var repository = new FakeRepository
+        {
+            ActivitySummaries = [new ProjectActivitySummary(
+                new ProjectRecord(Guid.NewGuid(), "Historical Project", null, DateTimeOffset.UtcNow),
+                1, 1, 0, 0, 0, false, false, [])],
+            ActorDisplayNames = new Dictionary<string, string> { ["tenant:administrator"] = "Administrator Name" }
+        };
         var application = new MemoryApplication(repository, new FakeSearchIndex(), new FakeEmbeddingService(), CreateGlobalAdministrators(["tenant:administrator"]), NullLogger<MemoryApplication>.Instance);
 
-        var result = await application.DeleteProjectAsync(repository.ProjectId, "tenant:administrator", CancellationToken.None);
+        var result = await application.GetProjectActivitySummaryAsync(24, "tenant:administrator", null, CancellationToken.None);
+
+        var administrator = Assert.Single(Assert.Single(result.Projects).Administrators);
+        Assert.Equal("tenant:administrator", administrator.ActorId);
+        Assert.Equal("Administrator Name", administrator.DisplayName);
+    }
+
+    [Fact]
+    public async Task GetProjectActivitySummary_RecordsCurrentActorDisplayName()
+    {
+        var repository = new FakeRepository();
+        var application = new MemoryApplication(repository, new FakeSearchIndex(), new FakeEmbeddingService(), CreateGlobalAdministrators(), NullLogger<MemoryApplication>.Instance);
+
+        await application.GetProjectActivitySummaryAsync(24, "tenant:owner", " Owner Name ", CancellationToken.None);
+
+        Assert.Equal("tenant:owner", repository.LastProfileActorId);
+        Assert.Equal("Owner Name", repository.LastProfileDisplayName);
+    }
+
+    [Fact]
+    public async Task AccessRequest_ApprovalGrantsEditorAndEnablesReport()
+    {
+        var repository = new FakeRepository();
+        var application = new MemoryApplication(repository, new FakeSearchIndex(), new FakeEmbeddingService(), CreateGlobalAdministrators(), NullLogger<MemoryApplication>.Instance);
+        var request = await application.CreateProjectAccessRequestAsync(
+            repository.ProjectId,
+            "tenant:member",
+            new CreateProjectAccessRequest("editor", "Need to report findings."),
+            CancellationToken.None);
+
+        var reviewed = await application.ReviewProjectAccessRequestAsync(
+            repository.ProjectId,
+            request.Id,
+            new ReviewProjectAccessRequest("approved", "editor"),
+            "tenant:owner",
+            CancellationToken.None);
+        var result = await application.ReportAsync(
+            repository.ProjectId,
+            new ReportMemoryRequest("feature", "Approved", "Approved write.", null, [], AgentName: "test"),
+            "tenant:member",
+            CancellationToken.None);
+
+        Assert.Equal("approved", reviewed.Status);
+        Assert.Equal("editor", reviewed.ReviewedRole);
+        Assert.Equal("tenant:member", result.Memory.ActorId);
+    }
+
+    [Fact]
+    public async Task AccessRequest_RejectsExistingMember()
+    {
+        var application = new MemoryApplication(new FakeRepository(), new FakeSearchIndex(), new FakeEmbeddingService(), CreateGlobalAdministrators(), NullLogger<MemoryApplication>.Instance);
+
+        var exception = await Assert.ThrowsAsync<DomainException>(() => application.CreateProjectAccessRequestAsync(
+            Guid.NewGuid(),
+            "tenant:reader",
+            new CreateProjectAccessRequest("editor"),
+            CancellationToken.None));
+
+        Assert.Equal("ACCESS_REQUEST_MEMBERSHIP_EXISTS", exception.Code);
+    }
+
+    [Fact]
+    public async Task GetProjectActivitySummary_AllowsProjectOwnerToManageAdministrators()
+    {
+        var repository = new FakeRepository
+        {
+            ActivitySummaries = [new ProjectActivitySummary(
+                new ProjectRecord(Guid.NewGuid(), "Project", null, DateTimeOffset.UtcNow),
+                1, 1, 0, 0, 0, false, false,
+                [new ProjectAdministrator("tenant:owner", "Owner", true, false)])]
+        };
+        var application = new MemoryApplication(repository, new FakeSearchIndex(), new FakeEmbeddingService(), CreateGlobalAdministrators(), NullLogger<MemoryApplication>.Instance);
+
+        var result = await application.GetProjectActivitySummaryAsync(24, "tenant:owner", null, CancellationToken.None);
+
+        Assert.True(Assert.Single(result.Projects).CanManageAdministrators);
+    }
+
+    [Theory]
+    [InlineData("tenant:owner", false)]
+    [InlineData("tenant:global", true)]
+    public async Task AddProjectAdministrator_AllowsProjectOwnerOrGlobalAdministrator(string callerActorId, bool isGlobalAdministrator)
+    {
+        var repository = new FakeRepository();
+        var application = new MemoryApplication(repository, new FakeSearchIndex(), new FakeEmbeddingService(), CreateGlobalAdministrators(isGlobalAdministrator ? [callerActorId] : []), NullLogger<MemoryApplication>.Instance);
+
+        var result = await application.AddProjectAdministratorAsync(repository.ProjectId, " tenant:new-admin ", callerActorId, CancellationToken.None);
+
+        Assert.Equal("tenant:new-admin", result.ActorId);
+        Assert.Contains("tenant:new-admin", repository.ProjectAdministratorActorIds);
+    }
+
+    [Fact]
+    public async Task AddProjectAdministrator_RejectsNonAdministrator()
+    {
+        var repository = new FakeRepository();
+        var application = new MemoryApplication(repository, new FakeSearchIndex(), new FakeEmbeddingService(), CreateGlobalAdministrators(), NullLogger<MemoryApplication>.Instance);
+
+        var exception = await Assert.ThrowsAsync<DomainException>(() =>
+            application.AddProjectAdministratorAsync(repository.ProjectId, "tenant:new-admin", "tenant:member", CancellationToken.None));
+
+        Assert.Equal("PROJECT_ADMINISTRATOR_FORBIDDEN", exception.Code);
+    }
+
+    [Fact]
+    public async Task SearchProjectAdministratorCandidates_FindsNamesAndExcludesExistingOwners()
+    {
+        var repository = new FakeRepository
+        {
+            ActorDisplayNames = new Dictionary<string, string>
+            {
+                ["tenant:owner"] = "Existing Owner",
+                ["tenant:candidate"] = "Candidate Person",
+                ["tenant:other"] = "Other Person"
+            }
+        };
+        var application = new MemoryApplication(repository, new FakeSearchIndex(), new FakeEmbeddingService(), CreateGlobalAdministrators(), NullLogger<MemoryApplication>.Instance);
+
+        var result = await application.SearchProjectAdministratorCandidatesAsync(repository.ProjectId, " candidate ", "tenant:owner", CancellationToken.None);
+
+        var candidate = Assert.Single(result);
+        Assert.Equal("tenant:candidate", candidate.ActorId);
+        Assert.Equal("Candidate Person", candidate.DisplayName);
+        Assert.Equal("candidate", repository.LastAdministratorQuery);
+    }
+
+    [Fact]
+    public async Task SearchProjectAdministratorCandidates_AllowsGlobalAdministrator()
+    {
+        var repository = new FakeRepository
+        {
+            ActorDisplayNames = new Dictionary<string, string> { ["tenant:candidate"] = "Candidate Person" }
+        };
+        var application = new MemoryApplication(repository, new FakeSearchIndex(), new FakeEmbeddingService(), CreateGlobalAdministrators(["tenant:global"]), NullLogger<MemoryApplication>.Instance);
+
+        var result = await application.SearchProjectAdministratorCandidatesAsync(repository.ProjectId, "Person", "tenant:global", CancellationToken.None);
+
+        Assert.Single(result);
+    }
+
+    [Fact]
+    public async Task SearchProjectAdministratorCandidates_RejectsShortQuery()
+    {
+        var application = new MemoryApplication(new FakeRepository(), new FakeSearchIndex(), new FakeEmbeddingService(), CreateGlobalAdministrators(), NullLogger<MemoryApplication>.Instance);
+
+        var exception = await Assert.ThrowsAsync<DomainException>(() =>
+            application.SearchProjectAdministratorCandidatesAsync(Guid.NewGuid(), "a", "tenant:owner", CancellationToken.None));
+
+        Assert.Equal("INVALID_ADMINISTRATOR_QUERY", exception.Code);
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task RemoveProjectAdministrator_RejectsWhenOnlyMinimumOrBootstrapOwnersRemain(int ownerCount)
+    {
+        var repository = new FakeRepository
+        {
+            ProjectAdministratorActorIds = Enumerable.Range(1, ownerCount).Select(index => $"tenant:owner-{index}").ToHashSet()
+        };
+        var caller = repository.ProjectAdministratorActorIds.First();
+        var application = new MemoryApplication(repository, new FakeSearchIndex(), new FakeEmbeddingService(), CreateGlobalAdministrators(), NullLogger<MemoryApplication>.Instance);
+
+        var exception = await Assert.ThrowsAsync<DomainException>(() =>
+            application.RemoveProjectAdministratorAsync(repository.ProjectId, caller, caller, CancellationToken.None));
+
+        Assert.Equal("PROJECT_MINIMUM_ADMINISTRATORS", exception.Code);
+        Assert.Equal(ownerCount, repository.ProjectAdministratorActorIds.Count);
+    }
+
+    [Fact]
+    public async Task RemoveProjectAdministrator_AllowsThreeOwnersToReduceToTwo()
+    {
+        var repository = new FakeRepository
+        {
+            ProjectAdministratorActorIds = ["tenant:owner-1", "tenant:owner-2", "tenant:owner-3"]
+        };
+        var application = new MemoryApplication(repository, new FakeSearchIndex(), new FakeEmbeddingService(), CreateGlobalAdministrators(), NullLogger<MemoryApplication>.Instance);
+
+        await application.RemoveProjectAdministratorAsync(repository.ProjectId, "tenant:owner-3", "tenant:owner-1", CancellationToken.None);
+
+        Assert.Equal(2, repository.ProjectAdministratorActorIds.Count);
+        Assert.DoesNotContain("tenant:owner-3", repository.ProjectAdministratorActorIds);
+    }
+
+    [Fact]
+    public async Task DeleteProject_AllowsProjectAdministrator()
+    {
+        var repository = new FakeRepository();
+        var application = new MemoryApplication(repository, new FakeSearchIndex(), new FakeEmbeddingService(), CreateGlobalAdministrators(), NullLogger<MemoryApplication>.Instance);
+
+        var result = await application.DeleteProjectAsync(repository.ProjectId, "tenant:owner", CancellationToken.None);
 
         Assert.Equal(repository.ProjectId, result.ProjectId);
-        Assert.Equal("tenant:administrator", repository.LastProjectDeletionActorId);
+        Assert.Equal("tenant:owner", repository.LastProjectDeletionActorId);
     }
 
     [Fact]
@@ -185,16 +429,16 @@ public sealed class MemoryApplicationTests
         var application = new MemoryApplication(repository, new FakeSearchIndex(), new FakeEmbeddingService(), CreateGlobalAdministrators(), NullLogger<MemoryApplication>.Instance);
 
         var exception = await Assert.ThrowsAsync<DomainException>(() =>
-            application.DeleteProjectAsync(repository.ProjectId, "tenant:owner", CancellationToken.None));
+            application.DeleteProjectAsync(repository.ProjectId, "tenant:member", CancellationToken.None));
 
-        Assert.Equal("PROJECT_DELETE_FORBIDDEN", exception.Code);
+        Assert.Equal("PROJECT_NOT_FOUND", exception.Code);
         Assert.Null(repository.LastProjectDeletionActorId);
     }
 
     [Fact]
     public async Task Report_PersistsTrustedActorAndPrefersAgentName()
     {
-        var application = new MemoryApplication(new FakeRepository(), new FakeSearchIndex(), new FakeEmbeddingService(), CreateGlobalAdministrators(), NullLogger<MemoryApplication>.Instance);
+        var application = new MemoryApplication(new FakeRepository(), new FakeSearchIndex(), new FakeEmbeddingService(), CreateGlobalAdministrators(["tenant:object-id"]), NullLogger<MemoryApplication>.Instance);
 
         var result = await application.ReportAsync(
             Guid.NewGuid(),
@@ -210,7 +454,7 @@ public sealed class MemoryApplicationTests
     [Fact]
     public async Task Report_AcceptsLegacyCreatedByAsAgentName()
     {
-        var application = new MemoryApplication(new FakeRepository(), new FakeSearchIndex(), new FakeEmbeddingService(), CreateGlobalAdministrators(), NullLogger<MemoryApplication>.Instance);
+        var application = new MemoryApplication(new FakeRepository(), new FakeSearchIndex(), new FakeEmbeddingService(), CreateGlobalAdministrators(["tenant:object-id"]), NullLogger<MemoryApplication>.Instance);
 
         var result = await application.ReportAsync(
             Guid.NewGuid(),
@@ -230,26 +474,25 @@ public sealed class MemoryApplicationTests
         var original = await application.ReportAsync(
             repository.ProjectId,
             new ReportMemoryRequest("feature", "Versioned", "Version one.", null, [], AgentName: "First Agent"),
-            "tenant:first-actor",
+            "tenant:editor",
             CancellationToken.None);
 
         var revised = await application.ReviseAsync(
             original.Memory.MemoryId,
             new ReviseMemoryRequest("Version two.", null, [], AgentName: "Second Agent"),
-            "tenant:first-actor",
+            "tenant:editor",
             CancellationToken.None);
 
         Assert.Equal(2, revised.Memory.Version);
         Assert.Equal("Second Agent", revised.Memory.AgentName);
-        Assert.Equal("tenant:first-actor", revised.Memory.ActorId);
+        Assert.Equal("tenant:editor", revised.Memory.ActorId);
     }
 
     [Theory]
-    [InlineData("tenant:reporter", false)]
     [InlineData("tenant:owner", false)]
     [InlineData("tenant:editor", false)]
     [InlineData("tenant:administrator", true)]
-    public async Task Revise_AllowsReporterProjectEditorsOrGlobalAdministrator(string revisingActorId, bool configureAsGlobalAdministrator)
+    public async Task Revise_AllowsEditorProjectAdministratorOrGlobalAdministrator(string revisingActorId, bool configureAsGlobalAdministrator)
     {
         var repository = new FakeRepository();
         var application = new MemoryApplication(
@@ -261,7 +504,7 @@ public sealed class MemoryApplicationTests
         var original = await application.ReportAsync(
             repository.ProjectId,
             new ReportMemoryRequest("feature", "Revise", "Version one.", null, [], AgentName: "Reporter"),
-            "tenant:reporter",
+            "tenant:editor",
             CancellationToken.None);
 
         var revised = await application.ReviseAsync(
@@ -282,23 +525,48 @@ public sealed class MemoryApplicationTests
         var original = await application.ReportAsync(
             repository.ProjectId,
             new ReportMemoryRequest("feature", "Revise", "Version one.", null, [], AgentName: "Reporter"),
-            "tenant:reporter",
+            "tenant:editor",
             CancellationToken.None);
 
         var exception = await Assert.ThrowsAsync<DomainException>(() => application.ReviseAsync(
             original.Memory.MemoryId,
             new ReviseMemoryRequest("Version two.", null, [], AgentName: "Member"),
-            "tenant:member",
+            "tenant:reader",
             CancellationToken.None));
 
-        Assert.Equal("MEMORY_REVISE_FORBIDDEN", exception.Code);
+        Assert.Equal("PROJECT_READER_WRITE_FORBIDDEN", exception.Code);
+    }
+
+    [Fact]
+    public async Task Revise_RejectsOriginalReporterAfterReaderDowngrade()
+    {
+        var repository = new FakeRepository();
+        var application = new MemoryApplication(repository, new FakeSearchIndex(), new FakeEmbeddingService(), CreateGlobalAdministrators(), NullLogger<MemoryApplication>.Instance);
+        var original = await application.ReportAsync(
+            repository.ProjectId,
+            new ReportMemoryRequest("feature", "Downgrade", "Created as editor.", null, [], AgentName: "Reporter"),
+            "tenant:editor",
+            CancellationToken.None);
+        await application.SetProjectMemberRoleAsync(
+            repository.ProjectId,
+            "tenant:editor",
+            new SetProjectMemberRoleRequest("reader"),
+            "tenant:owner",
+            CancellationToken.None);
+
+        var exception = await Assert.ThrowsAsync<DomainException>(() => application.ReviseAsync(
+            original.Memory.MemoryId,
+            new ReviseMemoryRequest("Should fail.", null, [], AgentName: "Reporter"),
+            "tenant:editor",
+            CancellationToken.None));
+
+        Assert.Equal("PROJECT_READER_WRITE_FORBIDDEN", exception.Code);
     }
 
     [Theory]
-    [InlineData("tenant:reporter", false)]
     [InlineData("tenant:owner", false)]
     [InlineData("tenant:administrator", true)]
-    public async Task Delete_AllowsReporterProjectOwnerOrGlobalAdministrator(string deletingActorId, bool configureAsGlobalAdministrator)
+    public async Task Delete_AllowsProjectOwnerOrGlobalAdministrator(string deletingActorId, bool configureAsGlobalAdministrator)
     {
         var repository = new FakeRepository();
         var application = new MemoryApplication(
@@ -310,7 +578,7 @@ public sealed class MemoryApplicationTests
         var original = await application.ReportAsync(
             repository.ProjectId,
             new ReportMemoryRequest("feature", "Delete", "Delete me.", null, [], AgentName: "Reporter"),
-            "tenant:reporter",
+            "tenant:editor",
             CancellationToken.None);
 
         var result = await application.DeleteAsync(original.Memory.MemoryId, deletingActorId, " no longer valid ", CancellationToken.None);
@@ -328,13 +596,13 @@ public sealed class MemoryApplicationTests
         var original = await application.ReportAsync(
             repository.ProjectId,
             new ReportMemoryRequest("feature", "Delete", "Delete me.", null, [], AgentName: "Reporter"),
-            "tenant:reporter",
+            "tenant:editor",
             CancellationToken.None);
 
         var exception = await Assert.ThrowsAsync<DomainException>(() =>
-            application.DeleteAsync(original.Memory.MemoryId, "tenant:member", null, CancellationToken.None));
+            application.DeleteAsync(original.Memory.MemoryId, "tenant:editor", null, CancellationToken.None));
 
-        Assert.Equal("MEMORY_DELETE_FORBIDDEN", exception.Code);
+        Assert.Equal("PROJECT_ADMINISTRATOR_FORBIDDEN", exception.Code);
     }
 
     [Fact]
@@ -342,15 +610,21 @@ public sealed class MemoryApplicationTests
     {
         var repository = new FakeRepository();
         var application = new MemoryApplication(repository, new FakeSearchIndex(), new FakeEmbeddingService(), CreateGlobalAdministrators(), NullLogger<MemoryApplication>.Instance);
+        var memory = await repository.CreateMemoryAsync(
+            repository.ProjectId,
+            new ReportMemoryRequest("feature", "Feedback", "Feedback target.", null, [], AgentName: "test"),
+            "Feedback target",
+            "tenant:editor",
+            CancellationToken.None);
 
         var result = await application.SubmitFeedbackAsync(
-            Guid.NewGuid(),
-            2,
-            "tenant:actor",
+            memory.MemoryId,
+            1,
+            "tenant:reader",
             new MemoryFeedbackRequest(" NOT_USEFUL ", " STALE ", "  verify source  ", "  original query  "),
             CancellationToken.None);
 
-        Assert.Equal("tenant:actor", repository.LastActorId);
+        Assert.Equal("tenant:reader", repository.LastActorId);
         Assert.Equal("not_useful", repository.LastFeedbackRequest!.Sentiment);
         Assert.Equal("stale", repository.LastFeedbackRequest.Reason);
         Assert.Equal("verify source", repository.LastFeedbackRequest.Comment);
@@ -373,6 +647,19 @@ public sealed class MemoryApplicationTests
             "tenant:actor",
             new MemoryFeedbackRequest(sentiment, reason),
             CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task Reindex_AllowsOnlyGlobalAdministrator()
+    {
+        var repository = new FakeRepository();
+        var application = new MemoryApplication(repository, new FakeSearchIndex(), new FakeEmbeddingService(), CreateGlobalAdministrators(["tenant:global"]), NullLogger<MemoryApplication>.Instance);
+
+        var exception = await Assert.ThrowsAsync<DomainException>(() => application.ReindexAsync("tenant:owner", CancellationToken.None));
+        var result = await application.ReindexAsync("tenant:global", CancellationToken.None);
+
+        Assert.Equal("GLOBAL_ADMINISTRATOR_FORBIDDEN", exception.Code);
+        Assert.Equal(0, result.Scanned);
     }
 
     private sealed class FakeEmbeddingService : IEmbeddingService
@@ -418,11 +705,16 @@ public sealed class MemoryApplicationTests
 
     private sealed class FakeRepository : IMemoryRepository
     {
+        private readonly Dictionary<Guid, ProjectAccessRequestRecord> _accessRequests = [];
         private readonly Dictionary<Guid, MemoryRecord> _memories = [];
         private readonly Dictionary<Guid, string> _reporterActorIds = [];
+        private readonly Dictionary<string, string> _roleOverrides = [];
         public Guid ProjectId { get; } = Guid.NewGuid();
         public bool NeedsReview { get; init; }
         public bool ThrowOnSearchCount { get; init; }
+        public IReadOnlyList<ProjectActivitySummary> ActivitySummaries { get; init; } = [];
+        public IReadOnlyDictionary<string, string> ActorDisplayNames { get; init; } = new Dictionary<string, string>();
+        public HashSet<string> ProjectAdministratorActorIds { get; init; } = ["tenant:owner"];
         public string? LastProjectActorId { get; private set; }
         public CreateProjectRequest? LastProjectRequest { get; private set; }
         public string? LastActorId { get; private set; }
@@ -432,8 +724,148 @@ public sealed class MemoryApplicationTests
         public DateTimeOffset? LastActivityTo { get; private set; }
         public string? LastTitleQuery { get; private set; }
         public string? LastProjectDeletionActorId { get; private set; }
+        public string? LastProfileActorId { get; private set; }
+        public string? LastProfileDisplayName { get; private set; }
+        public string? LastAdministratorQuery { get; private set; }
 
         public Task InitializeAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task EnsureProjectOwnersAsync(IReadOnlyCollection<string> actorIds, CancellationToken cancellationToken)
+        {
+            if (ProjectAdministratorActorIds.Count == 0)
+            {
+                foreach (var actorId in actorIds) ProjectAdministratorActorIds.Add(actorId);
+            }
+            return Task.CompletedTask;
+        }
+
+        public Task<string?> GetProjectRoleAsync(Guid projectId, string actorId, CancellationToken cancellationToken)
+        {
+            string? role = _roleOverrides.GetValueOrDefault(actorId) ?? (ProjectAdministratorActorIds.Contains(actorId)
+                ? ProjectRoles.Owner
+                : actorId switch
+                {
+                    "tenant:actor" => ProjectRoles.Editor,
+                    "tenant:object-id" => ProjectRoles.Editor,
+                    "tenant:first-actor" => ProjectRoles.Editor,
+                    "tenant:reporter" => ProjectRoles.Editor,
+                    "tenant:editor" => ProjectRoles.Editor,
+                    "tenant:reader" => ProjectRoles.Reader,
+                    _ => null
+                });
+            return Task.FromResult(role);
+        }
+
+        public async Task<IReadOnlyList<ProjectDirectoryRecord>> ListProjectDirectoryAsync(string actorId, bool isGlobalAdministrator, CancellationToken cancellationToken)
+        {
+            var projects = ActivitySummaries.Count == 0
+                ? [new ProjectRecord(ProjectId, "first", null, DateTimeOffset.UtcNow)]
+                : ActivitySummaries.Select(summary => summary.Project).ToList();
+            var result = new List<ProjectDirectoryRecord>();
+            foreach (var project in projects)
+            {
+                var role = await GetProjectRoleAsync(project.Id, actorId, cancellationToken);
+                var requestStatus = _accessRequests.Values
+                    .Where(request => request.ProjectId == project.Id && request.ActorId == actorId)
+                    .OrderByDescending(request => request.CreatedAt)
+                    .Select(request => request.Status)
+                    .FirstOrDefault();
+                var requestId = _accessRequests.Values
+                    .Where(request => request.ProjectId == project.Id && request.ActorId == actorId)
+                    .OrderByDescending(request => request.CreatedAt)
+                    .Select(request => (Guid?)request.Id)
+                    .FirstOrDefault();
+                result.Add(new ProjectDirectoryRecord(project.Id, project.Name, role, isGlobalAdministrator, requestId, requestStatus));
+            }
+            return result;
+        }
+
+        public async Task<ProjectAccessRequestRecord> CreateProjectAccessRequestAsync(Guid projectId, string actorId, string requestedRole, string? message, CancellationToken cancellationToken)
+        {
+            if (await GetProjectRoleAsync(projectId, actorId, cancellationToken) is not null)
+            {
+                throw new DomainException("ACCESS_REQUEST_MEMBERSHIP_EXISTS", "Membership exists.");
+            }
+            if (_accessRequests.Values.Any(request => request.ProjectId == projectId && request.ActorId == actorId && request.Status == "pending"))
+            {
+                throw new DomainException("ACCESS_REQUEST_ALREADY_PENDING", "Pending request exists.");
+            }
+            var now = DateTimeOffset.UtcNow;
+            var request = new ProjectAccessRequestRecord(Guid.NewGuid(), projectId, actorId, ActorDisplayNames.GetValueOrDefault(actorId), requestedRole, message, "pending", null, null, null, now, now, null);
+            _accessRequests[request.Id] = request;
+            return request;
+        }
+
+        public Task<ProjectAccessRequestRecord?> GetMyProjectAccessRequestAsync(Guid projectId, string actorId, CancellationToken cancellationToken) =>
+            Task.FromResult(_accessRequests.Values.Where(request => request.ProjectId == projectId && request.ActorId == actorId).OrderByDescending(request => request.CreatedAt).FirstOrDefault());
+
+        public Task WithdrawProjectAccessRequestAsync(Guid projectId, Guid requestId, string actorId, CancellationToken cancellationToken)
+        {
+            if (!_accessRequests.TryGetValue(requestId, out var request) || request.ProjectId != projectId || request.ActorId != actorId)
+                throw new DomainException("ACCESS_REQUEST_NOT_FOUND", "Request not found.");
+            if (request.Status != "pending") throw new DomainException("ACCESS_REQUEST_NOT_PENDING", "Request is not pending.");
+            _accessRequests[requestId] = request with { Status = "withdrawn", UpdatedAt = DateTimeOffset.UtcNow };
+            return Task.CompletedTask;
+        }
+
+        public Task<IReadOnlyList<ProjectAccessRequestRecord>> ListProjectAccessRequestsAsync(Guid projectId, string status, string reviewedByActorId, bool isGlobalAdministrator, CancellationToken cancellationToken)
+        {
+            RequireFakeAdministrator(reviewedByActorId, isGlobalAdministrator);
+            return Task.FromResult<IReadOnlyList<ProjectAccessRequestRecord>>(_accessRequests.Values.Where(request => request.ProjectId == projectId && request.Status == status).ToList());
+        }
+
+        public Task<ProjectAccessRequestRecord> ReviewProjectAccessRequestAsync(Guid projectId, Guid requestId, string decision, string? role, string? comment, string reviewedByActorId, bool isGlobalAdministrator, CancellationToken cancellationToken)
+        {
+            RequireFakeAdministrator(reviewedByActorId, isGlobalAdministrator);
+            if (!_accessRequests.TryGetValue(requestId, out var request) || request.ProjectId != projectId) throw new DomainException("ACCESS_REQUEST_NOT_FOUND", "Request not found.");
+            if (request.Status != "pending") throw new DomainException("ACCESS_REQUEST_NOT_PENDING", "Request is not pending.");
+            if (decision == "approved") _roleOverrides[request.ActorId] = role!;
+            var now = DateTimeOffset.UtcNow;
+            var reviewed = request with { Status = decision, ReviewedRole = role, ReviewedByActorId = reviewedByActorId, ReviewComment = comment, UpdatedAt = now, ReviewedAt = now };
+            _accessRequests[requestId] = reviewed;
+            return Task.FromResult(reviewed);
+        }
+
+        public Task<IReadOnlyList<ProjectMemberRecord>> ListProjectMembersAsync(Guid projectId, string requestedByActorId, bool isGlobalAdministrator, CancellationToken cancellationToken)
+        {
+            RequireFakeAdministrator(requestedByActorId, isGlobalAdministrator);
+            var actors = ProjectAdministratorActorIds.Concat(_roleOverrides.Keys).Distinct();
+            return Task.FromResult<IReadOnlyList<ProjectMemberRecord>>(actors.Select(actor => new ProjectMemberRecord(actor, ActorDisplayNames.GetValueOrDefault(actor), ProjectAdministratorActorIds.Contains(actor) ? ProjectRoles.Owner : _roleOverrides[actor], DateTimeOffset.UtcNow)).ToList());
+        }
+
+        public Task<ProjectMemberRecord> SetProjectMemberRoleAsync(Guid projectId, string actorId, string role, string changedByActorId, bool isGlobalAdministrator, CancellationToken cancellationToken)
+        {
+            RequireFakeAdministrator(changedByActorId, isGlobalAdministrator);
+            if (ProjectAdministratorActorIds.Contains(actorId) && role != ProjectRoles.Owner && ProjectAdministratorActorIds.Count <= 2)
+                throw new DomainException("PROJECT_MINIMUM_ADMINISTRATORS", "Minimum administrators.");
+            if (role == ProjectRoles.Owner)
+            {
+                ProjectAdministratorActorIds.Add(actorId);
+                _roleOverrides.Remove(actorId);
+            }
+            else
+            {
+                ProjectAdministratorActorIds.Remove(actorId);
+                _roleOverrides[actorId] = role;
+            }
+            return Task.FromResult(new ProjectMemberRecord(actorId, ActorDisplayNames.GetValueOrDefault(actorId), role, DateTimeOffset.UtcNow));
+        }
+
+        public Task RemoveProjectMemberAsync(Guid projectId, string actorId, string removedByActorId, bool isGlobalAdministrator, CancellationToken cancellationToken)
+        {
+            RequireFakeAdministrator(removedByActorId, isGlobalAdministrator);
+            if (ProjectAdministratorActorIds.Contains(actorId) && ProjectAdministratorActorIds.Count <= 2)
+                throw new DomainException("PROJECT_MINIMUM_ADMINISTRATORS", "Minimum administrators.");
+            if (!ProjectAdministratorActorIds.Remove(actorId) && !_roleOverrides.Remove(actorId))
+                throw new DomainException("PROJECT_MEMBER_NOT_FOUND", "Member not found.");
+            return Task.CompletedTask;
+        }
+
+        private void RequireFakeAdministrator(string actorId, bool isGlobalAdministrator)
+        {
+            if (!isGlobalAdministrator && !ProjectAdministratorActorIds.Contains(actorId))
+                throw new DomainException("PROJECT_ADMINISTRATOR_FORBIDDEN", "Administrator required.");
+        }
 
         public Task<ProjectRecord> CreateProjectAsync(CreateProjectRequest request, string actorId, CancellationToken cancellationToken)
         {
@@ -442,8 +874,10 @@ public sealed class MemoryApplicationTests
             return Task.FromResult(new ProjectRecord(ProjectId, request.Name, request.RepositoryUrl, DateTimeOffset.UtcNow));
         }
 
-        public Task<ProjectDeletionResult> DeleteProjectAsync(Guid projectId, string actorId, CancellationToken cancellationToken)
+        public Task<ProjectDeletionResult> DeleteProjectAsync(Guid projectId, string actorId, bool isGlobalAdministrator, CancellationToken cancellationToken)
         {
+            if (!isGlobalAdministrator && GetFakeRole(actorId) != ProjectRoles.Owner)
+                throw new DomainException("PROJECT_ADMINISTRATOR_FORBIDDEN", "Administrator required.");
             LastProjectDeletionActorId = actorId;
             var memoriesPending = _memories.Values.Count(memory => memory.ProjectId == projectId);
             foreach (var memoryId in _memories.Values.Where(memory => memory.ProjectId == projectId).Select(memory => memory.MemoryId).ToList())
@@ -454,14 +888,74 @@ public sealed class MemoryApplicationTests
             return Task.FromResult(new ProjectDeletionResult(projectId, DateTimeOffset.UtcNow, actorId, memoriesPending, memoriesPending == 0 ? "complete" : "pending"));
         }
 
+        public Task<ProjectAdministrator> AddProjectAdministratorAsync(Guid projectId, string actorId, string addedByActorId, bool isGlobalAdministrator, CancellationToken cancellationToken)
+        {
+            if (!isGlobalAdministrator && !ProjectAdministratorActorIds.Contains(addedByActorId))
+            {
+                throw new DomainException("PROJECT_ADMINISTRATOR_FORBIDDEN", "The actor cannot manage administrators.");
+            }
+
+            if (!ProjectAdministratorActorIds.Add(actorId))
+            {
+                throw new DomainException("PROJECT_ADMINISTRATOR_ALREADY_EXISTS", "The actor is already an administrator.");
+            }
+
+            return Task.FromResult(new ProjectAdministrator(actorId, ActorDisplayNames.GetValueOrDefault(actorId), true, false));
+        }
+
+        public Task RemoveProjectAdministratorAsync(Guid projectId, string actorId, string removedByActorId, bool isGlobalAdministrator, CancellationToken cancellationToken)
+        {
+            if (!isGlobalAdministrator && !ProjectAdministratorActorIds.Contains(removedByActorId))
+            {
+                throw new DomainException("PROJECT_ADMINISTRATOR_FORBIDDEN", "The actor cannot manage administrators.");
+            }
+
+            if (ProjectAdministratorActorIds.Count <= 2)
+            {
+                throw new DomainException("PROJECT_MINIMUM_ADMINISTRATORS", "At least two administrators are required.");
+            }
+
+            if (!ProjectAdministratorActorIds.Remove(actorId))
+            {
+                throw new DomainException("PROJECT_ADMINISTRATOR_NOT_FOUND", "The actor is not an administrator.");
+            }
+
+            return Task.CompletedTask;
+        }
+
+        public Task<IReadOnlyList<ProjectAdministratorCandidate>> SearchProjectAdministratorCandidatesAsync(Guid projectId, string query, string requestedByActorId, bool isGlobalAdministrator, CancellationToken cancellationToken)
+        {
+            if (!isGlobalAdministrator && !ProjectAdministratorActorIds.Contains(requestedByActorId))
+            {
+                throw new DomainException("PROJECT_ADMINISTRATOR_FORBIDDEN", "The actor cannot search administrators.");
+            }
+
+            LastAdministratorQuery = query;
+            return Task.FromResult<IReadOnlyList<ProjectAdministratorCandidate>>(ActorDisplayNames
+                .Where(pair => !ProjectAdministratorActorIds.Contains(pair.Key))
+                .Where(pair => pair.Value.Contains(query, StringComparison.OrdinalIgnoreCase) || pair.Key.Contains(query, StringComparison.OrdinalIgnoreCase))
+                .Select(pair => new ProjectAdministratorCandidate(pair.Key, pair.Value))
+                .ToList());
+        }
+
         public Task<IReadOnlyList<ProjectRecord>> ListProjectsAsync(CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<ProjectRecord>>([new ProjectRecord(ProjectId, "first", null, DateTimeOffset.UtcNow)]);
+
+        public Task UpsertActorProfileAsync(string actorId, string displayName, DateTimeOffset observedAt, CancellationToken cancellationToken)
+        {
+            LastProfileActorId = actorId;
+            LastProfileDisplayName = displayName;
+            return Task.CompletedTask;
+        }
+
+        public Task<IReadOnlyDictionary<string, string>> GetActorDisplayNamesAsync(IReadOnlyCollection<string> actorIds, CancellationToken cancellationToken) =>
+            Task.FromResult(ActorDisplayNames);
 
         public Task<IReadOnlyList<ProjectActivitySummary>> GetProjectActivitySummaryAsync(DateTimeOffset from, DateTimeOffset to, CancellationToken cancellationToken)
         {
             LastActivityFrom = from;
             LastActivityTo = to;
-            return Task.FromResult<IReadOnlyList<ProjectActivitySummary>>([]);
+            return Task.FromResult(ActivitySummaries);
         }
 
         public Task IncrementSearchCountAsync(Guid projectId, DateTimeOffset occurredAt, CancellationToken cancellationToken)
@@ -490,8 +984,13 @@ public sealed class MemoryApplicationTests
                 .ToList());
         }
 
-        public Task<MemoryRecord> CreateMemoryAsync(Guid projectId, ReportMemoryRequest request, string contentText, string actorId, CancellationToken cancellationToken)
+        public Task<MemoryRecord> CreateMemoryAsync(Guid projectId, ReportMemoryRequest request, string contentText, string actorId, CancellationToken cancellationToken) =>
+            CreateMemoryAsync(projectId, request, contentText, actorId, false, cancellationToken);
+
+        public Task<MemoryRecord> CreateMemoryAsync(Guid projectId, ReportMemoryRequest request, string contentText, string actorId, bool isGlobalAdministrator, CancellationToken cancellationToken)
         {
+            if (!isGlobalAdministrator && GetFakeRole(actorId) is not (ProjectRoles.Owner or ProjectRoles.Editor))
+                throw new DomainException("PROJECT_READER_WRITE_FORBIDDEN", "Editor required.");
             var memory = new MemoryRecord(Guid.NewGuid(), projectId, request.Type, request.Title, 1, request.Summary, request.Details, request.CodeReferences, contentText, request.AgentName!, DateTimeOffset.UtcNow, actorId);
             _memories[memory.MemoryId] = memory;
             _reporterActorIds[memory.MemoryId] = actorId;
@@ -501,9 +1000,9 @@ public sealed class MemoryApplicationTests
         public Task<MemoryRecord> ReviseMemoryAsync(Guid memoryId, ReviseMemoryRequest request, string contentText, string actorId, bool isGlobalAdministrator, CancellationToken cancellationToken)
         {
             var current = _memories[memoryId];
-            if (_reporterActorIds[memoryId] != actorId && actorId is not ("tenant:owner" or "tenant:editor") && !isGlobalAdministrator)
+            if (!isGlobalAdministrator && GetFakeRole(actorId) is not (ProjectRoles.Owner or ProjectRoles.Editor))
             {
-                throw new DomainException("MEMORY_REVISE_FORBIDDEN", "The actor cannot revise this memory.");
+                throw new DomainException("PROJECT_READER_WRITE_FORBIDDEN", "The actor cannot revise this memory.");
             }
 
             var revised = current with
@@ -528,9 +1027,9 @@ public sealed class MemoryApplicationTests
                 throw new DomainException("MEMORY_NOT_FOUND", $"Memory '{memoryId}' was not found.");
             }
 
-            if (_reporterActorIds[memoryId] != actorId && actorId != "tenant:owner" && !isGlobalAdministrator)
+            if (!isGlobalAdministrator && GetFakeRole(actorId) != ProjectRoles.Owner)
             {
-                throw new DomainException("MEMORY_DELETE_FORBIDDEN", "The actor cannot delete this memory.");
+                throw new DomainException("PROJECT_ADMINISTRATOR_FORBIDDEN", "The actor cannot delete this memory.");
             }
 
             _memories.Remove(memoryId);
@@ -546,8 +1045,12 @@ public sealed class MemoryApplicationTests
         public Task<IReadOnlyList<MemoryRecord>> ListCurrentMemoriesAsync(CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<MemoryRecord>>(_memories.Values.ToList());
 
-        public Task<MemoryFeedbackResult> UpsertFeedbackAsync(Guid memoryId, int version, string actorId, MemoryFeedbackRequest request, CancellationToken cancellationToken)
+        public Task<int> QueueCurrentMemoriesForIndexingAsync(CancellationToken cancellationToken) =>
+            Task.FromResult(_memories.Count);
+
+        public Task<MemoryFeedbackResult> UpsertFeedbackAsync(Guid memoryId, int version, string actorId, bool isGlobalAdministrator, MemoryFeedbackRequest request, CancellationToken cancellationToken)
         {
+            if (!isGlobalAdministrator && GetFakeRole(actorId) is null) throw new DomainException("PROJECT_NOT_FOUND", "Project not found.");
             LastActorId = actorId;
             LastFeedbackRequest = request;
             var needsReview = request.Reason is "incorrect" or "stale" or "missing_evidence";
@@ -555,8 +1058,10 @@ public sealed class MemoryApplicationTests
             return Task.FromResult(new MemoryFeedbackResult(memoryId, version, request.Sentiment, request.Reason, request.Comment, DateTimeOffset.UtcNow, summary));
         }
 
-        public Task<MemoryFeedbackSummary> DeleteFeedbackAsync(Guid memoryId, int version, string actorId, CancellationToken cancellationToken) =>
-            Task.FromResult(Summary(memoryId, version, false));
+        public Task<MemoryFeedbackSummary> DeleteFeedbackAsync(Guid memoryId, int version, string actorId, bool isGlobalAdministrator, CancellationToken cancellationToken) =>
+            !isGlobalAdministrator && GetFakeRole(actorId) is null
+                ? Task.FromException<MemoryFeedbackSummary>(new DomainException("PROJECT_NOT_FOUND", "Project not found."))
+                : Task.FromResult(Summary(memoryId, version, false));
 
         public Task<MemoryFeedbackSummary> GetFeedbackSummaryAsync(Guid memoryId, int version, CancellationToken cancellationToken) =>
             Task.FromResult(Summary(memoryId, version, NeedsReview));
@@ -566,6 +1071,20 @@ public sealed class MemoryApplicationTests
 
         private static MemoryFeedbackSummary Summary(Guid memoryId, int version, bool needsReview) =>
             new(memoryId, version, 0, needsReview ? 1 : 0, 0, needsReview ? 1 : 0, 0, 0, needsReview);
+
+        private string? GetFakeRole(string actorId) =>
+            _roleOverrides.GetValueOrDefault(actorId) ?? (ProjectAdministratorActorIds.Contains(actorId)
+                ? ProjectRoles.Owner
+                : actorId switch
+                {
+                    "tenant:actor" => ProjectRoles.Editor,
+                    "tenant:object-id" => ProjectRoles.Editor,
+                    "tenant:first-actor" => ProjectRoles.Editor,
+                    "tenant:reporter" => ProjectRoles.Editor,
+                    "tenant:editor" => ProjectRoles.Editor,
+                    "tenant:reader" => ProjectRoles.Reader,
+                    _ => null
+                });
     }
 
     private static GlobalAdministratorPolicy CreateGlobalAdministrators(string[]? actorIds = null) =>

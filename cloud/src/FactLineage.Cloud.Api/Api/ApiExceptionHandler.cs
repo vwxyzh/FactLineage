@@ -14,7 +14,11 @@ public sealed class ApiExceptionHandler(IProblemDetailsService problemDetails, I
                 (StatusCodes.Status401Unauthorized, domain.Message, domain.Code),
             DomainException domain when domain.Code.EndsWith("_NOT_FOUND", StringComparison.Ordinal) =>
                 (StatusCodes.Status404NotFound, domain.Message, domain.Code),
-            DomainException domain when domain.Code == "PROJECT_ALREADY_EXISTS" =>
+            DomainException domain when domain.Code.EndsWith("_ALREADY_EXISTS", StringComparison.Ordinal) =>
+                (StatusCodes.Status409Conflict, domain.Message, domain.Code),
+            DomainException domain when domain.Code is "ACCESS_REQUEST_ALREADY_PENDING" or "ACCESS_REQUEST_MEMBERSHIP_EXISTS" or "ACCESS_REQUEST_NOT_PENDING" =>
+                (StatusCodes.Status409Conflict, domain.Message, domain.Code),
+            DomainException domain when domain.Code == "PROJECT_MINIMUM_ADMINISTRATORS" =>
                 (StatusCodes.Status409Conflict, domain.Message, domain.Code),
             DomainException domain when domain.Code.EndsWith("_FORBIDDEN", StringComparison.Ordinal) =>
                 (StatusCodes.Status403Forbidden, domain.Message, domain.Code),

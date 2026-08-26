@@ -33,7 +33,9 @@ The product is therefore a **memory protocol for agents**, not merely a document
 
 ### Project
 
-A project is the mandatory isolation boundary. Memories and searches belong to one project. Never assume a project ID from another environment; discover it with `list_projects`.
+A project is the mandatory data boundary. Memories and searches belong to one project. Never assume a project ID from another environment; discover it with `list_projects`.
+
+The authorization boundary is defined in [Project Authorization and Access Request Design](project-authorization-design.md). It enforces reader/editor/administrator roles, no-role human access requests, and global-only system operations.
 
 ### Memory
 
@@ -49,7 +51,7 @@ A memory should answer one coherent question. Do not use one memory as a project
 
 Memory history is append-only. A revision creates a new version instead of overwriting prior evidence. This supports provenance and comparison.
 
-The standalone CLI exposes revision/history commands. Cloud HTTP and MCP expose immutable version append. The original reporter, a project owner or editor, or a configured global FactLineage administrator may revise a cloud memory.
+The standalone CLI exposes revision/history commands. Cloud HTTP and MCP expose immutable version append. Current project role is authoritative: editors, project administrators, and global administrators may revise, while original reporter identity does not bypass a reader downgrade or membership removal.
 
 ### Code reference
 
@@ -114,7 +116,7 @@ If uncertainty is itself important, label it explicitly in details and do not ph
 
 ### 1. Discover the project
 
-Call `list_projects`. Reuse an exact project match. Call `create_project` only when the project does not exist and repository ownership is known.
+Call `list_projects`. It returns only projects where the actor already has reader-or-higher access. If the project is absent, stop and ask the user to request access or create the project through the Web UI.
 
 ### 2. Search before source-wide exploration
 
@@ -240,10 +242,6 @@ A code reference alone does not upload the document because FactLineage Cloud ca
 
 Use at session start or whenever a project ID is uncertain.
 
-### `create_project`
-
-Use once per repository/environment boundary. Include repository URL when known.
-
 ### `search_memories`
 
 Always provide project ID. Start with a small limit and behavior-rich query. Optional type filtering is useful only when the category is known. Treat returned `score` as a provider-specific relevance signal, not a normalized quality rating or an automatic feedback threshold.
@@ -284,6 +282,16 @@ The semantic contract should remain consistent across both modes even when infra
 ## Security model
 
 Cloud callers authenticate with Microsoft Entra. The service accesses PostgreSQL, Search, OpenAI, and ACR through managed identity. Local authentication is disabled for those dependencies.
+
+The target project RBAC and access-request contract is specified in [Project Authorization and Access Request Design](project-authorization-design.md). Its key boundaries are:
+
+- Project administrators can delete their project and manage project roles.
+- Readers can retrieve and submit feedback but cannot report, revise, or delete memory.
+- No-role actors can only discover projects for access bootstrap and manage their own access requests.
+- Only configured global administrators can run a full reindex.
+- Access requests, approvals, role changes, and project deletion are human Web workflows and are not exposed through MCP.
+
+These boundaries are enforced by the Cloud service. Access governance remains a human Web workflow and is intentionally absent from MCP.
 
 Agents must never solve an authentication failure by introducing an access key fallback. Diagnose tenant, audience, scope, RBAC, identity selection, or propagation instead.
 
