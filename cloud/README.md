@@ -122,6 +122,8 @@ The projects page lists each project's `owner` members and configured global adm
 
 The `/projects/` registry is intentionally limited to project names and activity statistics. Selecting a project opens `/projects/detail/?id={projectId}`, where repository metadata, project ID, creation time, administrator identities, copy actions, and the global-admin deletion workflow are shown.
 
+The `/memories/` page lets authenticated users search current memory versions within projects where they have reader-or-higher access. Results show the memory summary, type, version, relevance score, provenance, structured details, and code references. Search remains project-scoped and uses the protected `POST /v1/projects/{projectId}/search` endpoint.
+
 Project owners and configured global administrators can add project owners by trusted `<tenantId>:<subjectId>` actor ID from the detail page. Configured global administrators remain configuration-owned and cannot be removed through project membership APIs. Project-owner removal is serialized under a project lock and is rejected unless at least three owners exist, ensuring every successful removal leaves at least two project owners; the initial one-owner bootstrap state must add administrators before any removal.
 
 The detail page supports reader/editor/project-administrator role changes and a human access-request approval queue. See [Project Authorization and Access Request Design](docs/project-authorization-design.md).

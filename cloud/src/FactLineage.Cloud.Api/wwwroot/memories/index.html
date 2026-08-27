@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Search FactLineage project memories">
+  <title>Memories | FactLineage</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/projects/projects.css">
+  <link rel="stylesheet" href="/memories/memories.css">
+  <script defer src="https://unpkg.com/@azure/msal-browser@5.18.0/lib/msal-browser.min.js" integrity="sha256-/hTqK7iCw5N+UQ0nN2T+4bKHJx6niao5xeVdqex73Ag=" crossorigin="anonymous"></script>
+  <script defer src="/memories/memories.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/projects/" aria-label="FactLineage projects">
+      <span class="brand-mark" aria-hidden="true">FL</span>
+      <span>FactLineage</span>
+    </a>
+    <nav aria-label="Primary navigation">
+      <a class="nav-link" href="/projects/">Projects</a>
+      <a class="nav-link active" href="/memories/">Memories</a>
+      <a class="nav-link" href="/docs/">Agent docs</a>
+    </nav>
+    <div class="session-actions">
+      <span id="account-label" class="account-label" hidden></span>
+      <button id="sign-out-button" class="button quiet" type="button" hidden>Sign out</button>
+    </div>
+  </header>
+
+  <main>
+    <section class="page-heading" aria-labelledby="page-title">
+      <div>
+        <p class="eyebrow">Knowledge retrieval</p>
+        <h1 id="page-title">Memories</h1>
+      </div>
+      <div class="registry-state">
+        <span id="state-dot" class="state-dot" aria-hidden="true"></span>
+        <span id="state-label">Connecting</span>
+      </div>
+    </section>
+
+    <section id="auth-panel" class="auth-panel" aria-labelledby="auth-title" hidden>
+      <div>
+        <p class="eyebrow">Microsoft Entra</p>
+        <h2 id="auth-title">Sign in to search memories</h2>
+      </div>
+      <button id="sign-in-button" class="button primary" type="button">Sign in with Microsoft</button>
+    </section>
+
+    <section id="error-panel" class="error-panel" role="alert" hidden>
+      <div>
+        <p class="eyebrow">Request failed</p>
+        <p id="error-message"></p>
+      </div>
+      <button id="retry-button" class="button quiet" type="button">Try again</button>
+    </section>
+
+    <section id="search-workspace" class="search-workspace" hidden>
+      <form id="memory-search-form" class="search-form">
+        <label class="project-control" for="project-select">
+          <span>Project</span>
+          <select id="project-select" required></select>
+        </label>
+        <label class="query-control" for="memory-query">
+          <span>Search memories</span>
+          <input id="memory-query" type="search" autocomplete="off" placeholder="Architecture, API behavior, deployment decision..." required>
+        </label>
+        <button id="search-button" class="button primary" type="submit">Search</button>
+        <details class="search-options">
+          <summary>Options</summary>
+          <div class="option-fields">
+            <label for="memory-type">
+              <span>Type</span>
+              <input id="memory-type" type="text" autocomplete="off" placeholder="Any type">
+            </label>
+            <label for="result-limit">
+              <span>Result limit</span>
+              <select id="result-limit">
+                <option value="5">5</option>
+                <option value="10" selected>10</option>
+                <option value="20">20</option>
+                <option value="50">50</option>
+              </select>
+            </label>
+          </div>
+        </details>
+      </form>
+
+      <div class="results-heading">
+        <div>
+          <p class="eyebrow">Current versions</p>
+          <h2 id="results-title">Search a project</h2>
+        </div>
+        <span id="result-count" class="result-count" hidden></span>
+      </div>
+
+      <div id="search-progress" class="search-progress" role="status" hidden>Searching indexed memories...</div>
+      <div id="memory-results" class="memory-results" aria-live="polite"></div>
+      <p id="empty-results" class="empty-results">Choose a project and enter a query to retrieve its memories.</p>
+    </section>
+  </main>
+
+  <template id="memory-result-template">
+    <article class="memory-result">
+      <header class="memory-header">
+        <div>
+          <div class="memory-meta">
+            <span class="memory-type"></span>
+            <span class="memory-version"></span>
+          </div>
+          <h3 class="memory-title"></h3>
+        </div>
+        <span class="memory-score"></span>
+      </header>
+      <p class="memory-summary"></p>
+      <dl class="memory-provenance">
+        <div><dt>Agent</dt><dd class="memory-agent"></dd></div>
+        <div><dt>Created</dt><dd><time class="memory-created"></time></dd></div>
+        <div><dt>Memory ID</dt><dd><code class="memory-id"></code></dd></div>
+      </dl>
+      <details class="memory-details" hidden>
+        <summary>Structured details</summary>
+        <pre></pre>
+      </details>
+      <section class="code-references" hidden>
+        <h4>Code references</h4>
+        <ul></ul>
+      </section>
+    </article>
+  </template>
+</body>
+</html>
