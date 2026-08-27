@@ -26,9 +26,9 @@ public sealed record ProjectAccess(
     string? Role,
     bool IsGlobalAdministrator)
 {
-    public bool CanRead => IsGlobalAdministrator || ProjectRoles.IsValid(Role);
-    public bool CanWrite => IsGlobalAdministrator || Role is ProjectRoles.Owner or ProjectRoles.Editor;
-    public bool CanAdminister => IsGlobalAdministrator || Role == ProjectRoles.Owner;
+    public bool CanRead => ProjectRoles.IsValid(Role);
+    public bool CanWrite => Role is ProjectRoles.Owner or ProjectRoles.Editor;
+    public bool CanAdminister => Role == ProjectRoles.Owner;
 }
 
 public sealed record ProjectDirectoryRecord(

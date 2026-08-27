@@ -23,7 +23,7 @@ Roles are evaluated per request from current state:
 
 | Role | Source | Scope |
 | --- | --- | --- |
-| Global administrator | `Cloud:Authorization:GlobalAdministratorActorIds` | All projects and system operations |
+| Global administrator | `Cloud:Authorization:GlobalAdministratorActorIds` | Add project administrators and run system operations |
 | Project administrator | `project_members.role = 'owner'` | One project |
 | Editor | `project_members.role = 'editor'` | One project |
 | Reader | `project_members.role = 'reader'` | One project |
@@ -33,7 +33,7 @@ Roles are evaluated per request from current state:
 
 ## Permission matrix
 
-The matrix describes the enforced policy. Global administrator permissions bypass project membership but still use the same audited application paths.
+The matrix describes the enforced policy. Global administrator status grants a read-only overview of every project, including metadata, activity statistics, and administrator identities. It does not grant memory access or bypass an explicit project role for project operations, except adding a project administrator.
 
 | Operation | No role | Reader | Editor | Project administrator | Global administrator |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -41,15 +41,16 @@ The matrix describes the enforced policy. Global administrator permissions bypas
 | Discover project name and ID for access request | Yes | Yes | Yes | Yes | Yes |
 | View own access request | Yes | Yes | Yes | Yes | Yes |
 | Submit or withdraw own pending access request | Yes | No | No | No | No |
-| View project metadata and activity statistics | No | Yes | Yes | Yes | Yes |
-| Get, search, and exact-title lookup | No | Yes | Yes | Yes | Yes |
-| Submit, replace, or remove own feedback | No | Yes | Yes | Yes | Yes |
-| Report a new memory | No | No | Yes | Yes | Yes |
-| Revise an active memory | No | No | Yes | Yes | Yes |
-| Delete a memory | No | No | No | Yes | Yes |
-| Review access requests | No | No | No | Yes | Yes |
-| Add/remove members and change project roles | No | No | No | Yes | Yes |
-| Delete the project | No | No | No | Yes | Yes |
+| View project metadata, activity statistics, and administrator identities | No | Yes | Yes | Yes | Yes |
+| Get, search, and exact-title lookup | No | Yes | Yes | Yes | No |
+| Submit, replace, or remove own feedback | No | Yes | Yes | Yes | No |
+| Report a new memory | No | No | Yes | Yes | No |
+| Revise an active memory | No | No | Yes | Yes | No |
+| Delete a memory | No | No | No | Yes | No |
+| Review access requests | No | No | No | Yes | No |
+| Add project administrator | No | No | No | Yes | Yes |
+| Remove members or change project roles | No | No | No | Yes | No |
+| Delete the project | No | No | No | Yes | No |
 | Full system reindex | No | No | No | No | Yes |
 
 ### Project creation
@@ -58,7 +59,7 @@ Any authenticated delegated user may create a project through the Web UI. The cr
 
 ### Editor deletion policy
 
-Editors can report and revise memories but cannot delete them. Deletion is destructive lifecycle administration and requires project administrator or global administrator authority.
+Editors can report and revise memories but cannot delete them. Deletion is destructive lifecycle administration and requires an explicit project administrator role.
 
 ### Reader downgrade semantics
 
@@ -66,12 +67,12 @@ A role change takes effect immediately on the next authorization check. A reader
 
 ## Access bootstrap for actors with no role
 
-A no-role actor has no project metadata, memory, search, statistics, feedback, or mutation permission. Two narrow bootstrap surfaces are allowed:
+A no-role, non-global actor has no project metadata, memory, search, statistics, feedback, or mutation permission. Two narrow bootstrap surfaces are allowed:
 
 1. A minimal project directory containing only project ID, project name, and the caller's access-request state.
 2. The caller's own access-request lifecycle.
 
-Repository URL, administrators, activity counts, memory counts, and project content are not returned to a no-role actor.
+Repository URL, administrators, activity counts, memory counts, and project content are not returned to a no-role, non-global actor. A configured global administrator is the exception for project overview data only; memory content remains inaccessible without a project role.
 
 These bootstrap surfaces are human-facing Web workflows. They are not exposed as MCP tools. An agent that encounters missing project access must stop the project operation and ask the user to request access through the projects Web UI.
 
@@ -92,7 +93,7 @@ An actor with an existing reader, editor, or project-administrator membership ca
 
 ## Project administrator management
 
-Project administrators and global administrators can:
+Project administrators can:
 
 - Review pending requests.
 - Approve as reader or editor.
@@ -102,6 +103,8 @@ Project administrators and global administrators can:
 - Remove a member.
 
 Configured global administrators are configuration-owned. Project membership APIs cannot remove global authorization, although the same actor may also have an explicit project role.
+
+A configured global administrator without a project role can view project metadata, activity statistics, and administrator identities; request reader/editor access; search administrator candidates; and add a project administrator. If an active project has no explicit owner, startup assigns the configured global administrators as explicit owners; from that point their additional project permissions come from those `owner` membership rows.
 
 ### Minimum project administrators
 
@@ -115,7 +118,7 @@ The project row must be locked before counting and changing administrators so co
 
 ## Project deletion
 
-A project administrator or global administrator may request project deletion.
+A project administrator may request project deletion. Global administrator status alone does not authorize deletion.
 
 Deletion retains the existing two-phase lifecycle:
 
@@ -193,7 +196,8 @@ GET /v1/projects
 Response is caller-aware:
 
 - No role: `id`, `name`, `accessRequestStatus` only.
-- Member/global administrator: existing project metadata and capabilities allowed by role.
+- Member: existing project metadata and capabilities allowed by role.
+- Global administrator without a role: project metadata, activity statistics, administrator identities, own access-request state, and administrator-add bootstrap; no memory content.
 
 A dedicated directory endpoint is acceptable if preserving the current response shape is more important than one-route negotiation.
 
@@ -254,7 +258,7 @@ The existing administrator add/remove endpoints may remain as compatibility wrap
 DELETE /v1/projects/{projectId}
 ```
 
-Authorize project administrator or global administrator. Preserve `202 pending` and `200 complete` behavior.
+Authorize an explicit project administrator. Preserve `202 pending` and `200 complete` behavior.
 
 ### Full reindex
 
@@ -287,7 +291,7 @@ Tool descriptions state their minimum role:
 
 - Retrieval, search, exact-title lookup, and feedback: reader or higher.
 - Report and revise: editor or higher.
-- Memory delete: project administrator or global administrator.
+- Memory delete: project administrator.
 
 ## Authorization architecture
 
@@ -317,7 +321,7 @@ Rules:
 - Endpoints derive actor ID; clients never submit caller roles.
 - Read paths authorize before returning project existence or project data.
 - Write paths repeat authorization inside the same PostgreSQL transaction as mutation to prevent time-of-check/time-of-use role changes.
-- Global administrator bypass is explicit and audited.
+- Global administrator bootstrap is limited to adding a project administrator; project read, write, and administration checks use explicit membership.
 - Background workers use service identity and internal interfaces, not user-role bypasses exposed over HTTP.
 
 ## Error contract
@@ -327,7 +331,7 @@ Rules:
 | `PROJECT_ACCESS_REQUIRED` | 403 | Authenticated actor has no role for project content |
 | `PROJECT_READER_WRITE_FORBIDDEN` | 403 | Reader attempted report, revision, or deletion |
 | `PROJECT_ADMINISTRATOR_FORBIDDEN` | 403 | Actor cannot manage membership or requests |
-| `PROJECT_DELETE_FORBIDDEN` | 403 | Actor is neither project nor global administrator |
+| `PROJECT_DELETE_FORBIDDEN` | 403 | Actor is not a project administrator |
 | `ACCESS_REQUEST_ALREADY_PENDING` | 409 | Actor already has a pending request |
 | `ACCESS_REQUEST_MEMBERSHIP_EXISTS` | 409 | Actor already has a project role and must use role management |
 | `ACCESS_REQUEST_NOT_PENDING` | 409 | Review/withdraw raced with another decision |
@@ -342,7 +346,7 @@ Return 404 rather than leaking project existence when a non-member calls a proje
 
 1. Lock project row.
 2. Lock access-request row.
-3. Verify reviewer is project/global administrator.
+3. Verify reviewer is a project administrator.
 4. Verify request is pending.
 5. Upsert member role.
 6. Check minimum-admin invariant if replacing an existing owner with a non-owner role.
@@ -353,7 +357,7 @@ Return 404 rather than leaking project existence when a non-member calls a proje
 ### Change or remove role
 
 1. Lock project row.
-2. Verify caller is project/global administrator.
+2. Verify caller is a project administrator.
 3. Read target membership.
 4. If removing/demoting owner, count explicit owners and require at least three before mutation.
 5. Update/delete membership.
@@ -396,7 +400,15 @@ Owner demotion/removal controls explain and enforce the minimum-two rule.
 
 ### Global administrator
 
-Same project controls as project administrator, plus:
+Without an explicit project role, the project surface exposes:
+
+- Project metadata and activity statistics.
+- Project administrator identities.
+- The caller's access-request action and state.
+- Project-administrator candidate search.
+- Add-project-administrator action.
+
+With an explicit role, the actor receives exactly that role's project controls. Separately, global administrators have:
 
 - Full reindex control in a system operations surface.
 - Global actor-ID configuration remains deployment-owned, not editable through project UI.
@@ -412,7 +424,7 @@ Strict enforcement must not be enabled before existing projects have explicit ad
 5. Add access-request and role-management APIs/UI.
 6. Enforce project read filtering and no-role denial.
 7. Enforce reader/editor/admin write boundaries; remove original-reporter bypass.
-8. Allow project-admin deletion through the existing durable cleanup lifecycle.
+8. Allow only project-admin deletion through the existing durable cleanup lifecycle.
 9. Restrict full reindex to global administrators.
 10. Filter MCP project discovery to already-authorized projects, add structured authorization errors, and verify that governance tools are absent.
 11. Run authorization matrix smoke tests with separate reader, editor, project-admin, global-admin, and no-role identities.
@@ -425,6 +437,7 @@ Strict enforcement must not be enabled before existing projects have explicit ad
 - Reader who originally reported a memory cannot revise or delete after downgrade.
 - Editor can report/revise but cannot delete memory.
 - Project administrator can delete memory and project.
+- Global administrator without a project role can view project overview data and add a project administrator, but cannot read or mutate memories or perform other project governance.
 - Only global administrator can run full reindex.
 
 ### Repository concurrency tests
@@ -448,6 +461,7 @@ Strict enforcement must not be enabled before existing projects have explicit ad
 ### UI tests
 
 - No-role view contains no project statistics or metadata.
+- Global-administrator no-role view contains project overview statistics, metadata, administrator identities, access request, and add-administrator controls, but no memory content or other governance controls.
 - Reader view contains no write controls.
 - Editor view contains report/revise but no delete/admin controls.
 - Project-admin view contains membership, request-review, and project-delete controls.

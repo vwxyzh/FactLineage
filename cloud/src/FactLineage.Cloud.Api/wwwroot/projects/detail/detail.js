@@ -42,7 +42,10 @@
   };
 
   let authClient;
+  let canAddAdministrators = false;
   let canManageAdministrators = false;
+  let hasProjectAccess = false;
+  let canViewProjectOverview = false;
   let discovery;
   let project;
   let canDeleteProjects = false;
@@ -422,8 +425,10 @@
       ? "Unknown"
       : new Intl.DateTimeFormat(undefined, { dateStyle: "long", timeStyle: "short" }).format(createdAt);
     elements.createdAt.dateTime = Number.isNaN(createdAt.valueOf()) ? "" : createdAt.toISOString();
-    renderAdministrators(project.administrators);
-    elements.addAdministratorForm.hidden = !canManageAdministrators;
+    if (canViewProjectOverview) renderAdministrators(project.administrators);
+    else elements.administratorList.replaceChildren();
+    elements.administratorList.hidden = !canViewProjectOverview;
+    elements.addAdministratorForm.hidden = !canAddAdministrators;
     elements.dangerZone.hidden = !canDeleteProjects;
     elements.projectDetail.hidden = false;
   }
@@ -457,15 +462,31 @@
       return;
     }
 
-    const response = await fetch("/v1/projects/activity-summary?hours=24", {
-      headers: { Authorization: `Bearer ${token}` }
-    });
-    if (!response.ok) throw new Error(`Project request failed with status ${response.status}.`);
-    const activity = await response.json();
-    const summary = activity.projects.find((candidate) => candidate.project.id === projectId);
+    const headers = { Authorization: `Bearer ${token}` };
+    const [directoryResponse, activityResponse] = await Promise.all([
+      fetch("/v1/projects", { headers, cache: "no-store" }),
+      fetch("/v1/projects/activity-summary?hours=24", { headers, cache: "no-store" })
+    ]);
+    if (!directoryResponse.ok || !activityResponse.ok) throw new Error("Project data could not be loaded.");
+    const directoryEntry = (await directoryResponse.json()).find((candidate) => candidate.id === projectId);
+    const activity = await activityResponse.json();
+    hasProjectAccess = Boolean(directoryEntry?.role);
+    canViewProjectOverview = hasProjectAccess || directoryEntry?.isGlobalAdministrator === true;
+    let summary = canViewProjectOverview
+      ? activity.projects.find((candidate) => candidate.project.id === projectId)
+      : null;
+    if (!summary && directoryEntry?.isGlobalAdministrator) {
+      summary = {
+        project: { id: directoryEntry.id, name: directoryEntry.name, repositoryUrl: null, createdAt: "" },
+        administrators: [],
+        canManageAdministrators: false,
+        canDeleteProject: false
+      };
+    }
     if (!summary) throw new Error("The requested project was not found.");
     canDeleteProjects = summary.canDeleteProject === true;
     canManageAdministrators = summary.canManageAdministrators === true;
+    canAddAdministrators = canManageAdministrators || directoryEntry?.isGlobalAdministrator === true;
     if (canManageAdministrators) {
       const [membersResponse, requestsResponse] = await Promise.all([
         fetch(`/v1/projects/${encodeURIComponent(projectId)}/members`, { headers: { Authorization: `Bearer ${token}` } }),

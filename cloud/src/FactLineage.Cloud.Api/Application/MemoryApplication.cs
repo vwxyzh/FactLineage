@@ -45,7 +45,7 @@ public sealed class MemoryApplication(
     {
         var directory = await repository.ListProjectDirectoryAsync(actorId, globalAdministrators.IsAdministrator(actorId), cancellationToken);
         var allowedIds = directory
-            .Where(project => project.IsGlobalAdministrator || ProjectRoles.IsValid(project.Role))
+            .Where(project => ProjectRoles.IsValid(project.Role))
             .Select(project => project.Id)
             .ToHashSet();
         return (await repository.ListProjectsAsync(cancellationToken)).Where(project => allowedIds.Contains(project.Id)).ToList();
@@ -69,58 +69,29 @@ public sealed class MemoryApplication(
         var projects = (await repository.GetProjectActivitySummaryAsync(from, to, cancellationToken))
             .Where(project => roleByProject.TryGetValue(project.Project.Id, out var access) && (access.IsGlobalAdministrator || ProjectRoles.IsValid(access.Role)))
             .ToList();
-        var globalActorIds = globalAdministrators.ActorIds;
-        var globalDisplayNames = await repository.GetActorDisplayNamesAsync(globalActorIds, cancellationToken);
-        var globalProjectAdministrators = globalActorIds
-            .Select(globalActorId => new ProjectAdministrator(
-                globalActorId,
-                globalDisplayNames.GetValueOrDefault(globalActorId),
-                false,
-                true))
-            .ToList();
         var enrichedProjects = projects
             .Select(project =>
             {
                 var isProjectOwner = roleByProject.GetValueOrDefault(project.Project.Id)?.Role == ProjectRoles.Owner;
-                var administrators = project.Administrators.ToDictionary(administrator => administrator.ActorId, StringComparer.Ordinal);
-                foreach (var globalAdministrator in globalProjectAdministrators)
-                {
-                    if (administrators.TryGetValue(globalAdministrator.ActorId, out var existing))
-                    {
-                        administrators[globalAdministrator.ActorId] = existing with
-                        {
-                            DisplayName = existing.DisplayName ?? globalAdministrator.DisplayName,
-                            IsGlobalAdministrator = true
-                        };
-                    }
-                    else
-                    {
-                        administrators[globalAdministrator.ActorId] = globalAdministrator;
-                    }
-                }
-
                 return project with
                 {
-                    CanManageAdministrators = globalAdministrators.IsAdministrator(actorId) || isProjectOwner,
-                    CanDeleteProject = globalAdministrators.IsAdministrator(actorId) || isProjectOwner,
-                    Administrators = administrators.Values.ToList()
+                    CanManageAdministrators = isProjectOwner,
+                    CanDeleteProject = isProjectOwner
                 };
             })
             .ToList();
-        return new ProjectActivitySummaryResponse(from, to, globalAdministrators.IsAdministrator(actorId), enrichedProjects);
+        return new ProjectActivitySummaryResponse(from, to, enrichedProjects.Any(project => project.CanDeleteProject), enrichedProjects);
     }
 
     public async Task<ProjectAdministrator> AddProjectAdministratorAsync(Guid projectId, string actorId, string addedByActorId, CancellationToken cancellationToken)
     {
         var normalizedActorId = NormalizeActorId(actorId);
-        var member = await repository.SetProjectMemberRoleAsync(
+        return await repository.AddProjectAdministratorAsync(
             projectId,
             normalizedActorId,
-            ProjectRoles.Owner,
             addedByActorId,
             globalAdministrators.IsAdministrator(addedByActorId),
             cancellationToken);
-        return new ProjectAdministrator(member.ActorId, member.DisplayName, true, globalAdministrators.IsAdministrator(member.ActorId));
     }
 
     public Task RemoveProjectAdministratorAsync(Guid projectId, string actorId, string removedByActorId, CancellationToken cancellationToken)
@@ -130,7 +101,7 @@ public sealed class MemoryApplication(
             projectId,
             normalizedActorId,
             removedByActorId,
-            globalAdministrators.IsAdministrator(removedByActorId),
+            false,
             cancellationToken);
     }
 
@@ -163,7 +134,7 @@ public sealed class MemoryApplication(
     private async Task<ProjectDeletionResult> DeleteProjectAuthorizedAsync(Guid projectId, string actorId, CancellationToken cancellationToken)
     {
         await authorization.RequireAdminAsync(projectId, actorId, cancellationToken);
-        return await repository.DeleteProjectAsync(projectId, actorId, globalAdministrators.IsAdministrator(actorId), cancellationToken);
+        return await repository.DeleteProjectAsync(projectId, actorId, false, cancellationToken);
     }
 
     public Task<ProjectAccessRequestRecord> CreateProjectAccessRequestAsync(Guid projectId, string actorId, CreateProjectAccessRequest request, CancellationToken cancellationToken)
@@ -184,7 +155,7 @@ public sealed class MemoryApplication(
         var normalizedStatus = string.IsNullOrWhiteSpace(status) ? "pending" : status.Trim().ToLowerInvariant();
         if (normalizedStatus is not ("pending" or "approved" or "rejected" or "withdrawn"))
             throw new DomainException("INVALID_ACCESS_REQUEST_STATUS", "Access request status is invalid.");
-        return repository.ListProjectAccessRequestsAsync(projectId, normalizedStatus, actorId, globalAdministrators.IsAdministrator(actorId), cancellationToken);
+        return repository.ListProjectAccessRequestsAsync(projectId, normalizedStatus, actorId, false, cancellationToken);
     }
 
     public Task<ProjectAccessRequestRecord> ReviewProjectAccessRequestAsync(Guid projectId, Guid requestId, ReviewProjectAccessRequest request, string actorId, CancellationToken cancellationToken)
@@ -193,20 +164,20 @@ public sealed class MemoryApplication(
         if (decision is not ("approved" or "rejected")) throw new DomainException("INVALID_ACCESS_REQUEST_DECISION", "Decision must be approved or rejected.");
         var role = decision == "approved" ? NormalizeRequestableRole(request.Role) : null;
         var comment = NormalizeOptionalText(request.Comment, 1000, "INVALID_ACCESS_REQUEST_COMMENT", "Access request review comment must not exceed 1000 characters.");
-        return repository.ReviewProjectAccessRequestAsync(projectId, requestId, decision, role, comment, actorId, globalAdministrators.IsAdministrator(actorId), cancellationToken);
+        return repository.ReviewProjectAccessRequestAsync(projectId, requestId, decision, role, comment, actorId, false, cancellationToken);
     }
 
     public Task<IReadOnlyList<ProjectMemberRecord>> ListProjectMembersAsync(Guid projectId, string actorId, CancellationToken cancellationToken) =>
-        repository.ListProjectMembersAsync(projectId, actorId, globalAdministrators.IsAdministrator(actorId), cancellationToken);
+        repository.ListProjectMembersAsync(projectId, actorId, false, cancellationToken);
 
     public Task<ProjectMemberRecord> SetProjectMemberRoleAsync(Guid projectId, string memberActorId, SetProjectMemberRoleRequest request, string actorId, CancellationToken cancellationToken)
     {
         var role = NormalizeProjectRole(request.Role);
-        return repository.SetProjectMemberRoleAsync(projectId, NormalizeActorId(memberActorId), role, actorId, globalAdministrators.IsAdministrator(actorId), cancellationToken);
+        return repository.SetProjectMemberRoleAsync(projectId, NormalizeActorId(memberActorId), role, actorId, false, cancellationToken);
     }
 
     public Task RemoveProjectMemberAsync(Guid projectId, string memberActorId, string actorId, CancellationToken cancellationToken) =>
-        repository.RemoveProjectMemberAsync(projectId, NormalizeActorId(memberActorId), actorId, globalAdministrators.IsAdministrator(actorId), cancellationToken);
+        repository.RemoveProjectMemberAsync(projectId, NormalizeActorId(memberActorId), actorId, false, cancellationToken);
 
     public async Task<MemoryWriteResult> ReportAsync(Guid projectId, ReportMemoryRequest request, string actorId, CancellationToken cancellationToken)
     {
@@ -222,7 +193,7 @@ public sealed class MemoryApplication(
             AgentName = agentName
         };
         var contentText = CreateContentText(normalized.Title, normalized.Summary, normalized.Details, normalized.CodeReferences);
-        var memory = await repository.CreateMemoryAsync(projectId, normalized, contentText, actorId, globalAdministrators.IsAdministrator(actorId), cancellationToken);
+        var memory = await repository.CreateMemoryAsync(projectId, normalized, contentText, actorId, false, cancellationToken);
         return new MemoryWriteResult(memory, "pending");
     }
 
@@ -240,7 +211,7 @@ public sealed class MemoryApplication(
             normalized,
             contentText,
             actorId,
-            globalAdministrators.IsAdministrator(actorId),
+            false,
             cancellationToken);
         return new MemoryWriteResult(memory, "pending");
     }
@@ -264,7 +235,7 @@ public sealed class MemoryApplication(
         return await repository.DeleteMemoryAsync(
             memoryId,
             actorId,
-            globalAdministrators.IsAdministrator(actorId),
+            false,
             normalizedReason,
             cancellationToken);
     }
@@ -367,7 +338,7 @@ public sealed class MemoryApplication(
         await authorization.RequireReadAsync(memory.ProjectId, actorId, cancellationToken);
         var comment = NormalizeOptionalText(request.Comment, 2000, "INVALID_FEEDBACK_COMMENT", "Feedback comment must not exceed 2000 characters.");
         var searchQuery = NormalizeOptionalText(request.SearchQuery, 2000, "INVALID_FEEDBACK_QUERY", "Feedback search query must not exceed 2000 characters.");
-        return await repository.UpsertFeedbackAsync(memoryId, version, actorId, globalAdministrators.IsAdministrator(actorId), request with
+        return await repository.UpsertFeedbackAsync(memoryId, version, actorId, false, request with
         {
             Sentiment = request.Sentiment,
             Reason = request.Reason,
@@ -391,7 +362,7 @@ public sealed class MemoryApplication(
         var memory = await repository.GetMemoryAsync(memoryId, cancellationToken)
             ?? throw new DomainException("MEMORY_NOT_FOUND", $"Memory '{memoryId}' was not found.");
         await authorization.RequireReadAsync(memory.ProjectId, actorId, cancellationToken);
-        return await repository.DeleteFeedbackAsync(memoryId, version, actorId, globalAdministrators.IsAdministrator(actorId), cancellationToken);
+        return await repository.DeleteFeedbackAsync(memoryId, version, actorId, false, cancellationToken);
     }
 
     public async Task<MemoryFeedbackSummary> GetFeedbackSummaryAsync(Guid memoryId, int version, string actorId, CancellationToken cancellationToken)

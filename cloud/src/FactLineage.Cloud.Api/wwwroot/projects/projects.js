@@ -88,14 +88,20 @@
       const row = elements.template.content.cloneNode(true);
       const projectLink = row.querySelector(".project-link");
       const noAccess = row.querySelector(".project-no-access");
-      if (project.hasAccess) {
+      if (project.canOpen) {
         row.querySelector(".project-name").textContent = project.name;
         projectLink.href = `/projects/detail/?id=${encodeURIComponent(project.id)}`;
-      } else {
-        projectLink.hidden = true;
-        noAccess.hidden = false;
-        row.querySelector(".project-name-plain").textContent = project.name;
+      }
+      if (!project.hasAccess) {
         const requestButton = row.querySelector(".request-access");
+        if (project.canOpen) {
+          noAccess.querySelector(".project-name-plain").hidden = true;
+          noAccess.prepend(projectLink);
+        } else {
+          projectLink.hidden = true;
+          row.querySelector(".project-name-plain").textContent = project.name;
+        }
+        noAccess.hidden = false;
         if (project.accessRequestStatus === "pending") {
           requestButton.textContent = "Pending · Withdraw";
           requestButton.addEventListener("click", () => withdrawAccessRequest(project));
@@ -111,7 +117,7 @@
         [".searches", project.searches],
         [".feedback-submitted", project.feedbackSubmitted]
       ]) {
-        row.querySelector(selector).textContent = project.hasAccess ? numberFormatter.format(value) : "—";
+        row.querySelector(selector).textContent = project.canViewOverview ? numberFormatter.format(value) : "—";
       }
 
       elements.rows.append(row);
@@ -152,8 +158,8 @@
     const hours = selectedWindow?.value || "168";
     const headers = { Authorization: `Bearer ${token}` };
     const [directoryResponse, activityResponse] = await Promise.all([
-      fetch("/v1/projects", { headers }),
-      fetch(`/v1/projects/activity-summary?hours=${encodeURIComponent(hours)}`, { headers })
+      fetch("/v1/projects", { headers, cache: "no-store" }),
+      fetch(`/v1/projects/activity-summary?hours=${encodeURIComponent(hours)}`, { headers, cache: "no-store" })
     ]);
     if (!directoryResponse.ok) throw new Error(`Project directory failed with status ${directoryResponse.status}.`);
     if (!activityResponse.ok) throw new Error(`Project activity failed with status ${activityResponse.status}.`);
@@ -161,7 +167,9 @@
     const activity = await activityResponse.json();
     const activityByProject = new Map(activity.projects.map(summary => [summary.project.id, summary]));
     projects = directory.map((entry) => {
-      const summary = activityByProject.get(entry.id);
+      const hasAccess = Boolean(entry.role);
+      const canViewOverview = hasAccess || entry.isGlobalAdministrator === true;
+      const summary = canViewOverview ? activityByProject.get(entry.id) : null;
       return {
         id: entry.id,
         name: entry.name,
@@ -169,7 +177,9 @@
         isGlobalAdministrator: entry.isGlobalAdministrator,
         accessRequestId: entry.accessRequestId,
         accessRequestStatus: entry.accessRequestStatus,
-        hasAccess: entry.isGlobalAdministrator || Boolean(entry.role),
+        canOpen: entry.isGlobalAdministrator || Boolean(entry.role),
+        canViewOverview,
+        hasAccess,
         totalMemories: summary?.totalMemories || 0,
         memoriesReported: summary?.memoriesReported || 0,
         memoriesRevised: summary?.memoriesRevised || 0,

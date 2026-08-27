@@ -182,16 +182,23 @@ public sealed class MemoryApplicationTests
     }
 
     [Fact]
-    public async Task GetProjectActivitySummary_ExposesDeleteCapabilityOnlyToGlobalAdministrator()
+    public async Task GetProjectActivitySummary_ExposesDeleteCapabilityOnlyToProjectAdministrator()
     {
-        var repository = new FakeRepository();
+        var repository = new FakeRepository
+        {
+            ActivitySummaries = [new ProjectActivitySummary(
+                new ProjectRecord(Guid.NewGuid(), "Project", null, DateTimeOffset.UtcNow),
+                1, 1, 0, 0, 0, false, false,
+                [new ProjectAdministrator("tenant:owner", "Owner", true, false)])]
+        };
         var application = new MemoryApplication(repository, new FakeSearchIndex(), new FakeEmbeddingService(), CreateGlobalAdministrators(["tenant:administrator"]), NullLogger<MemoryApplication>.Instance);
 
-        var administrator = await application.GetProjectActivitySummaryAsync(24, "tenant:administrator", null, CancellationToken.None);
-        var member = await application.GetProjectActivitySummaryAsync(24, "tenant:member", null, CancellationToken.None);
+        var owner = await application.GetProjectActivitySummaryAsync(24, "tenant:owner", null, CancellationToken.None);
+        var globalAdministrator = await application.GetProjectActivitySummaryAsync(24, "tenant:administrator", null, CancellationToken.None);
 
-        Assert.True(administrator.CanDeleteProjects);
-        Assert.False(member.CanDeleteProjects);
+        Assert.True(owner.CanDeleteProjects);
+        Assert.False(globalAdministrator.CanDeleteProjects);
+        Assert.False(Assert.Single(globalAdministrator.Projects).CanDeleteProject);
     }
 
     [Fact]
@@ -214,22 +221,25 @@ public sealed class MemoryApplicationTests
     }
 
     [Fact]
-    public async Task GetProjectActivitySummary_IncludesNamedGlobalAdministrators()
+    public async Task GetProjectActivitySummary_AllowsGlobalAdministratorToViewOverviewWithoutProjectRole()
     {
         var repository = new FakeRepository
         {
             ActivitySummaries = [new ProjectActivitySummary(
                 new ProjectRecord(Guid.NewGuid(), "Historical Project", null, DateTimeOffset.UtcNow),
-                1, 1, 0, 0, 0, false, false, [])],
+                1, 1, 0, 0, 0, false, false,
+                [new ProjectAdministrator("tenant:owner", "Owner Name", true, false)])],
             ActorDisplayNames = new Dictionary<string, string> { ["tenant:administrator"] = "Administrator Name" }
         };
         var application = new MemoryApplication(repository, new FakeSearchIndex(), new FakeEmbeddingService(), CreateGlobalAdministrators(["tenant:administrator"]), NullLogger<MemoryApplication>.Instance);
 
         var result = await application.GetProjectActivitySummaryAsync(24, "tenant:administrator", null, CancellationToken.None);
 
-        var administrator = Assert.Single(Assert.Single(result.Projects).Administrators);
-        Assert.Equal("tenant:administrator", administrator.ActorId);
-        Assert.Equal("Administrator Name", administrator.DisplayName);
+        var project = Assert.Single(result.Projects);
+        Assert.Equal(1, project.TotalMemories);
+        Assert.Equal("tenant:owner", Assert.Single(project.Administrators).ActorId);
+        Assert.False(project.CanManageAdministrators);
+        Assert.False(project.CanDeleteProject);
     }
 
     [Fact]
@@ -366,6 +376,30 @@ public sealed class MemoryApplicationTests
     }
 
     [Fact]
+    public async Task GlobalAdministrator_RequiresProjectRoleForOtherGovernanceOperations()
+    {
+        var repository = new FakeRepository
+        {
+            ProjectAdministratorActorIds = ["tenant:owner-1", "tenant:owner-2", "tenant:owner-3"]
+        };
+        var application = new MemoryApplication(repository, new FakeSearchIndex(), new FakeEmbeddingService(), CreateGlobalAdministrators(["tenant:global"]), NullLogger<MemoryApplication>.Instance);
+
+        var listMembers = await Assert.ThrowsAsync<DomainException>(() =>
+            application.ListProjectMembersAsync(repository.ProjectId, "tenant:global", CancellationToken.None));
+        var setRole = await Assert.ThrowsAsync<DomainException>(() =>
+            application.SetProjectMemberRoleAsync(repository.ProjectId, "tenant:member", new SetProjectMemberRoleRequest("reader"), "tenant:global", CancellationToken.None));
+        var removeAdministrator = await Assert.ThrowsAsync<DomainException>(() =>
+            application.RemoveProjectAdministratorAsync(repository.ProjectId, "tenant:owner-3", "tenant:global", CancellationToken.None));
+        var deleteProject = await Assert.ThrowsAsync<DomainException>(() =>
+            application.DeleteProjectAsync(repository.ProjectId, "tenant:global", CancellationToken.None));
+
+        Assert.Equal("PROJECT_ADMINISTRATOR_FORBIDDEN", listMembers.Code);
+        Assert.Equal("PROJECT_ADMINISTRATOR_FORBIDDEN", setRole.Code);
+        Assert.Equal("PROJECT_ADMINISTRATOR_FORBIDDEN", removeAdministrator.Code);
+        Assert.Equal("PROJECT_NOT_FOUND", deleteProject.Code);
+    }
+
+    [Fact]
     public async Task SearchProjectAdministratorCandidates_RejectsShortQuery()
     {
         var application = new MemoryApplication(new FakeRepository(), new FakeSearchIndex(), new FakeEmbeddingService(), CreateGlobalAdministrators(), NullLogger<MemoryApplication>.Instance);
@@ -489,17 +523,16 @@ public sealed class MemoryApplicationTests
     }
 
     [Theory]
-    [InlineData("tenant:owner", false)]
-    [InlineData("tenant:editor", false)]
-    [InlineData("tenant:administrator", true)]
-    public async Task Revise_AllowsEditorProjectAdministratorOrGlobalAdministrator(string revisingActorId, bool configureAsGlobalAdministrator)
+    [InlineData("tenant:owner")]
+    [InlineData("tenant:editor")]
+    public async Task Revise_AllowsEditorOrProjectAdministrator(string revisingActorId)
     {
         var repository = new FakeRepository();
         var application = new MemoryApplication(
             repository,
             new FakeSearchIndex(),
             new FakeEmbeddingService(),
-            CreateGlobalAdministrators(configureAsGlobalAdministrator ? [revisingActorId] : []),
+            CreateGlobalAdministrators(),
             NullLogger<MemoryApplication>.Instance);
         var original = await application.ReportAsync(
             repository.ProjectId,
@@ -515,6 +548,26 @@ public sealed class MemoryApplicationTests
 
         Assert.Equal(2, revised.Memory.Version);
         Assert.Equal(revisingActorId, revised.Memory.ActorId);
+    }
+
+    [Fact]
+    public async Task Revise_RejectsGlobalAdministratorWithoutProjectRole()
+    {
+        var repository = new FakeRepository();
+        var application = new MemoryApplication(repository, new FakeSearchIndex(), new FakeEmbeddingService(), CreateGlobalAdministrators(["tenant:global"]), NullLogger<MemoryApplication>.Instance);
+        var original = await application.ReportAsync(
+            repository.ProjectId,
+            new ReportMemoryRequest("feature", "Revise", "Version one.", null, [], AgentName: "Reporter"),
+            "tenant:editor",
+            CancellationToken.None);
+
+        var exception = await Assert.ThrowsAsync<DomainException>(() => application.ReviseAsync(
+            original.Memory.MemoryId,
+            new ReviseMemoryRequest("Version two.", null, [], AgentName: "Reviser"),
+            "tenant:global",
+            CancellationToken.None));
+
+        Assert.Equal("PROJECT_NOT_FOUND", exception.Code);
     }
 
     [Fact]
@@ -563,17 +616,15 @@ public sealed class MemoryApplicationTests
         Assert.Equal("PROJECT_READER_WRITE_FORBIDDEN", exception.Code);
     }
 
-    [Theory]
-    [InlineData("tenant:owner", false)]
-    [InlineData("tenant:administrator", true)]
-    public async Task Delete_AllowsProjectOwnerOrGlobalAdministrator(string deletingActorId, bool configureAsGlobalAdministrator)
+    [Fact]
+    public async Task Delete_AllowsProjectAdministrator()
     {
         var repository = new FakeRepository();
         var application = new MemoryApplication(
             repository,
             new FakeSearchIndex(),
             new FakeEmbeddingService(),
-            CreateGlobalAdministrators(configureAsGlobalAdministrator ? [deletingActorId] : []),
+            CreateGlobalAdministrators(),
             NullLogger<MemoryApplication>.Instance);
         var original = await application.ReportAsync(
             repository.ProjectId,
@@ -581,11 +632,28 @@ public sealed class MemoryApplicationTests
             "tenant:editor",
             CancellationToken.None);
 
-        var result = await application.DeleteAsync(original.Memory.MemoryId, deletingActorId, " no longer valid ", CancellationToken.None);
+        var result = await application.DeleteAsync(original.Memory.MemoryId, "tenant:owner", " no longer valid ", CancellationToken.None);
 
         Assert.Equal("pending", result.IndexingStatus);
         Assert.Equal("no longer valid", result.Reason);
         Assert.Null(await repository.GetMemoryAsync(original.Memory.MemoryId, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task Delete_RejectsGlobalAdministratorWithoutProjectRole()
+    {
+        var repository = new FakeRepository();
+        var application = new MemoryApplication(repository, new FakeSearchIndex(), new FakeEmbeddingService(), CreateGlobalAdministrators(["tenant:global"]), NullLogger<MemoryApplication>.Instance);
+        var original = await application.ReportAsync(
+            repository.ProjectId,
+            new ReportMemoryRequest("feature", "Delete", "Delete me.", null, [], AgentName: "Reporter"),
+            "tenant:editor",
+            CancellationToken.None);
+
+        var exception = await Assert.ThrowsAsync<DomainException>(() =>
+            application.DeleteAsync(original.Memory.MemoryId, "tenant:global", null, CancellationToken.None));
+
+        Assert.Equal("PROJECT_NOT_FOUND", exception.Code);
     }
 
     [Fact]

@@ -51,7 +51,7 @@ A memory should answer one coherent question. Do not use one memory as a project
 
 Memory history is append-only. A revision creates a new version instead of overwriting prior evidence. This supports provenance and comparison.
 
-The standalone CLI exposes revision/history commands. Cloud HTTP and MCP expose immutable version append. Current project role is authoritative: editors, project administrators, and global administrators may revise, while original reporter identity does not bypass a reader downgrade or membership removal.
+The standalone CLI exposes revision/history commands. Cloud HTTP and MCP expose immutable version append. Current project role is authoritative: editors and project administrators may revise, while original reporter identity and global administrator status do not bypass a reader downgrade or membership removal.
 
 ### Code reference
 

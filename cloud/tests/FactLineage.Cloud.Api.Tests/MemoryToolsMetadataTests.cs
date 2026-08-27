@@ -62,7 +62,7 @@ public sealed class MemoryToolsMetadataTests
 
         Assert.DoesNotContain("original reporter", description, StringComparison.Ordinal);
         Assert.Contains("project administrator", description, StringComparison.Ordinal);
-        Assert.Contains("global administrator", description, StringComparison.Ordinal);
+        Assert.Contains("global administrator status does not bypass", description, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -73,8 +73,7 @@ public sealed class MemoryToolsMetadataTests
         var description = revise.GetCustomAttribute<DescriptionAttribute>()!.Description;
 
         Assert.Contains("editor", description, StringComparison.Ordinal);
-        Assert.Contains("project administrator", description, StringComparison.Ordinal);
-        Assert.Contains("global administrator", description, StringComparison.Ordinal);
-        Assert.Contains("does not bypass current role", description, StringComparison.Ordinal);
+        Assert.Contains("global administrator status do not bypass", description, StringComparison.Ordinal);
+        Assert.Contains("current project role", description, StringComparison.Ordinal);
     }
 }

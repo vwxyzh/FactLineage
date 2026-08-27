@@ -14,7 +14,7 @@ public sealed class MemoryTools(MemoryApplication application, IHttpContextAcces
         application.ListAuthorizedProjectsAsync(ActorIdentity.FromClaims(httpContextAccessor.HttpContext?.User), cancellationToken);
 
     [McpServerTool(Name = "report_memory")]
-    [Description("Creates a project memory and indexes its current version for semantic search. Requires editor, project administrator, or global administrator access.")]
+    [Description("Creates a project memory and indexes its current version for semantic search. Requires editor-or-higher access in the project.")]
     public Task<MemoryWriteResult> ReportMemoryAsync(
         [Description("Project identifier.")] Guid projectId,
         [Description("Memory report including type, title, summary, details, code references, and agentName. Legacy createdBy is accepted as the agent display label.")] ReportMemoryRequest request,
@@ -51,7 +51,7 @@ public sealed class MemoryTools(MemoryApplication application, IHttpContextAcces
         application.GetAsync(memoryId, ActorIdentity.FromClaims(httpContextAccessor.HttpContext?.User), cancellationToken);
 
     [McpServerTool(Name = "revise_memory")]
-    [Description("Appends an immutable memory version. Requires editor, project administrator, or global administrator access; original reporter identity does not bypass current role.")]
+    [Description("Appends an immutable memory version. Requires editor-or-higher access in the project; original reporter identity and global administrator status do not bypass the current project role.")]
     public Task<MemoryWriteResult> ReviseMemoryAsync(
         [Description("Memory identifier.")] Guid memoryId,
         [Description("Revision including summary, details, code references, and agentName. Legacy createdBy is accepted as the agent display label.")] ReviseMemoryRequest request,
@@ -63,7 +63,7 @@ public sealed class MemoryTools(MemoryApplication application, IHttpContextAcces
             cancellationToken);
 
     [McpServerTool(Name = "delete_memory")]
-    [Description("Soft-deletes a memory. Requires project administrator or global administrator access.")]
+    [Description("Soft-deletes a memory. Requires project administrator access in the project; global administrator status does not bypass the project role.")]
     public Task<MemoryDeletionResult> DeleteMemoryAsync(
         [Description("Memory identifier.")] Guid memoryId,
         [Description("Optional deletion reason, up to 1000 characters.")] string? reason = null,

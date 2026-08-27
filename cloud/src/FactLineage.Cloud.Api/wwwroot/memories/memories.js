@@ -139,7 +139,7 @@
     const response = await fetch("/v1/projects", { headers: { Authorization: `Bearer ${token}` } });
     if (!response.ok) throw new Error(`Project directory failed with status ${response.status}.`);
     const projects = (await response.json())
-      .filter((project) => project.isGlobalAdministrator || project.role)
+      .filter((project) => project.role)
       .sort((left, right) => left.name.localeCompare(right.name));
 
     elements.project.replaceChildren();
