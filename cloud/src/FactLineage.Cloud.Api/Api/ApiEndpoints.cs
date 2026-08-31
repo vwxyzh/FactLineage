@@ -74,7 +74,7 @@ public static class ApiEndpoints
         api.MapDelete("/memories/{memoryId:guid}", async (Guid memoryId, string? reason, ClaimsPrincipal user, MemoryApplication application, CancellationToken cancellationToken) =>
             Results.Ok(await application.DeleteAsync(memoryId, ActorIdentity.FromClaims(user), reason, cancellationToken)));
         api.MapPost("/projects/{projectId:guid}/search", async (Guid projectId, SearchMemoriesRequest request, ClaimsPrincipal user, MemoryApplication application, CancellationToken cancellationToken) =>
-            Results.Ok(await application.SearchAsync(projectId, request.Query, request.Type, request.Limit, ActorIdentity.FromClaims(user), cancellationToken)));
+            Results.Ok(await application.SearchAsync(projectId, request.Query, request.Type, request.Limit, request.MinScore, ActorIdentity.FromClaims(user), cancellationToken)));
         api.MapPut("/memories/{memoryId:guid}/versions/{version:int}/feedback", async (Guid memoryId, int version, MemoryFeedbackRequest request, ClaimsPrincipal user, MemoryApplication application, CancellationToken cancellationToken) =>
             Results.Ok(await application.SubmitFeedbackAsync(memoryId, version, ActorIdentity.FromClaims(user), request, cancellationToken)));
         api.MapDelete("/memories/{memoryId:guid}/versions/{version:int}/feedback", async (Guid memoryId, int version, ClaimsPrincipal user, MemoryApplication application, CancellationToken cancellationToken) =>
@@ -89,4 +89,4 @@ public static class ApiEndpoints
     }
 }
 
-public sealed record SearchMemoriesRequest(string Query, string? Type = null, int Limit = 10);
+public sealed record SearchMemoriesRequest(string Query, string? Type = null, int Limit = 10, double? MinScore = null);

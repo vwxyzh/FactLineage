@@ -262,7 +262,7 @@ public sealed class MemoryApplication(
         return matches;
     }
 
-    public async Task<IReadOnlyList<MemorySearchResult>> SearchAsync(Guid projectId, string query, string? type, int limit, string actorId, CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<MemorySearchResult>> SearchAsync(Guid projectId, string query, string? type, int limit, double? minScore, string actorId, CancellationToken cancellationToken)
     {
         await authorization.RequireReadAsync(projectId, actorId, cancellationToken);
         if (string.IsNullOrWhiteSpace(query))
@@ -275,18 +275,54 @@ public sealed class MemoryApplication(
             throw new DomainException("INVALID_LIMIT", "Search limit must be between 1 and 100.");
         }
 
+        if (minScore is double threshold && (!double.IsFinite(threshold) || threshold < 0))
+        {
+            throw new DomainException("INVALID_MIN_SCORE", "Minimum search score must be non-negative and finite.");
+        }
+
         var embedding = await TryCreateEmbeddingAsync(query.Trim(), cancellationToken);
-        var hits = await searchIndex.SearchAsync(projectId, query.Trim(), type, limit, embedding, cancellationToken);
-        var memories = await repository.GetMemoriesAsync(hits.Select(hit => hit.MemoryId).ToList(), cancellationToken);
+        var candidateLimit = Math.Min(limit * 3, 100);
+        var hits = await searchIndex.SearchAsync(projectId, query.Trim(), type, candidateLimit, embedding, cancellationToken);
+        var filteredHits = minScore is double minimum
+            ? hits.Where(hit => hit.Score >= minimum).ToList()
+            : hits;
+        var memories = await repository.GetMemoriesAsync(filteredHits.Select(hit => hit.MemoryId).ToList(), cancellationToken);
         var memoryById = memories.ToDictionary(memory => memory.MemoryId);
         var feedbackByMemoryId = await repository.GetCurrentFeedbackSummariesAsync(memoryById.Keys.ToList(), cancellationToken);
-        var results = hits
+        var results = filteredHits
             .Where(hit => memoryById.ContainsKey(hit.MemoryId))
-            .Select(hit => new MemorySearchResult(memoryById[hit.MemoryId], hit.Score, feedbackByMemoryId[hit.MemoryId]))
+            .Select(hit => new MemorySearchResult(
+                memoryById[hit.MemoryId],
+                hit.Score,
+                ApplyFeedbackPenalty(hit.Score, feedbackByMemoryId[hit.MemoryId]),
+                feedbackByMemoryId[hit.MemoryId]))
+            .OrderByDescending(result => result.RankingScore)
+            .Take(limit)
             .ToList();
         await TryIncrementSearchCountAsync(projectId, cancellationToken);
 
         return results;
+    }
+
+    private static double ApplyFeedbackPenalty(double score, MemoryFeedbackSummary feedback)
+    {
+        const double priorNegative = 1;
+        const double priorPositive = 4;
+        const double confidenceScale = 3;
+        const double penaltyStrength = 0.8;
+        const double maximumPenalty = 0.4;
+
+        var negativeCount = feedback.IncorrectCount + feedback.StaleCount + feedback.MissingEvidenceCount;
+        if (negativeCount == 0) return score;
+
+        var weightedNegative = feedback.IncorrectCount
+            + (0.8 * feedback.StaleCount)
+            + (0.5 * feedback.MissingEvidenceCount);
+        var negativeRate = (weightedNegative + priorNegative)
+            / (weightedNegative + feedback.UsefulCount + priorNegative + priorPositive);
+        var confidence = 1 - Math.Exp(-(negativeCount + feedback.UsefulCount) / confidenceScale);
+        var penalty = Math.Min(maximumPenalty, penaltyStrength * negativeRate * confidence);
+        return score * (1 - penalty);
     }
 
     private async Task TryIncrementSearchCountAsync(Guid projectId, CancellationToken cancellationToken)

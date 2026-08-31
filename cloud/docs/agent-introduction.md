@@ -244,7 +244,7 @@ Use at session start or whenever a project ID is uncertain.
 
 ### `search_memories`
 
-Always provide project ID. Start with a small limit and behavior-rich query. Optional type filtering is useful only when the category is known. Treat returned `score` as a provider-specific relevance signal, not a normalized quality rating or an automatic feedback threshold.
+Always provide project ID. Start with a small limit and behavior-rich query. Optional type filtering is useful only when the category is known. Optional `minScore` applies an inclusive, non-negative, finite threshold to the provider-specific scores within the requested Top-K results; omit it unless the caller has calibrated a useful threshold for the active search strategy. Results are ordered by `rankingScore`, which applies a bounded penalty from `incorrect`, `stale`, and `missing_evidence` feedback while allowing `useful` feedback to reduce that penalty. Query-specific `irrelevant` feedback does not affect global ranking. The returned `score` remains the provider-specific relevance signal, not a normalized quality rating or an automatic feedback threshold.
 
 ### `find_memories_by_title`
 

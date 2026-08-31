@@ -84,14 +84,169 @@ public sealed class MemoryApplicationTests
         var search = new FakeSearchIndex { SearchHits = [new SearchHit(memory.MemoryId, 0.75)] };
         var application = new MemoryApplication(repository, search, new ThrowingEmbeddingService(), CreateGlobalAdministrators(), NullLogger<MemoryApplication>.Instance);
 
-        var result = Assert.Single(await application.SearchAsync(repository.ProjectId, "authentication", null, 10, "tenant:reader", CancellationToken.None));
+        var result = Assert.Single(await application.SearchAsync(repository.ProjectId, "authentication", null, 10, null, "tenant:reader", CancellationToken.None));
 
         Assert.Equal(memory.MemoryId, result.Memory.MemoryId);
         Assert.Null(search.LastSearchEmbedding);
         Assert.Equal(0.75, result.Score);
+        Assert.True(result.RankingScore < result.Score);
         Assert.True(result.FeedbackSummary.NeedsReview);
         Assert.Equal(1, result.FeedbackSummary.StaleCount);
         Assert.Equal(1, repository.SearchCount);
+    }
+
+    [Fact]
+    public async Task Search_FiltersResultsBelowInclusiveMinimumScore()
+    {
+        var repository = new FakeRepository();
+        var below = await repository.CreateMemoryAsync(
+            repository.ProjectId,
+            new ReportMemoryRequest("feature", "Below", "Below threshold.", null, [], AgentName: "test"),
+            "Below threshold",
+            "tenant:actor",
+            CancellationToken.None);
+        var boundary = await repository.CreateMemoryAsync(
+            repository.ProjectId,
+            new ReportMemoryRequest("feature", "Boundary", "At threshold.", null, [], AgentName: "test"),
+            "At threshold",
+            "tenant:actor",
+            CancellationToken.None);
+        var search = new FakeSearchIndex
+        {
+            SearchHits = [new SearchHit(below.MemoryId, 0.49), new SearchHit(boundary.MemoryId, 0.5)]
+        };
+        var application = new MemoryApplication(repository, search, new FakeEmbeddingService(), CreateGlobalAdministrators(), NullLogger<MemoryApplication>.Instance);
+
+        var result = await application.SearchAsync(repository.ProjectId, "threshold", null, 10, 0.5, "tenant:reader", CancellationToken.None);
+
+        Assert.Collection(result, item => Assert.Equal(boundary.MemoryId, item.Memory.MemoryId));
+    }
+
+    [Fact]
+    public async Task Search_ReranksCandidatesUsingQualityFeedbackAndPreservesProviderScore()
+    {
+        var repository = new FakeRepository();
+        var penalized = await repository.CreateMemoryAsync(
+            repository.ProjectId,
+            new ReportMemoryRequest("feature", "Penalized", "Has stale feedback.", null, [], AgentName: "test"),
+            "Has stale feedback",
+            "tenant:actor",
+            CancellationToken.None);
+        var unpenalized = await repository.CreateMemoryAsync(
+            repository.ProjectId,
+            new ReportMemoryRequest("feature", "Unpenalized", "Has no feedback.", null, [], AgentName: "test"),
+            "Has no feedback",
+            "tenant:actor",
+            CancellationToken.None);
+        repository.FeedbackSummaries[penalized.MemoryId] = new MemoryFeedbackSummary(
+            penalized.MemoryId, 1, 0, 3, 0, 3, 0, 0, true);
+        var search = new FakeSearchIndex
+        {
+            SearchHits = [new SearchHit(penalized.MemoryId, 1), new SearchHit(unpenalized.MemoryId, 0.8)]
+        };
+        var application = new MemoryApplication(repository, search, new FakeEmbeddingService(), CreateGlobalAdministrators(), NullLogger<MemoryApplication>.Instance);
+
+        var results = await application.SearchAsync(repository.ProjectId, "quality", null, 1, null, "tenant:reader", CancellationToken.None);
+
+        var result = Assert.Single(results);
+        Assert.Equal(unpenalized.MemoryId, result.Memory.MemoryId);
+        Assert.Equal(0.8, result.Score);
+        Assert.Equal(result.Score, result.RankingScore);
+        Assert.Equal(3, search.LastSearchLimit);
+    }
+
+    [Fact]
+    public async Task Search_UsefulFeedbackReducesNegativePenalty()
+    {
+        var repository = new FakeRepository();
+        var withoutUseful = await repository.CreateMemoryAsync(
+            repository.ProjectId,
+            new ReportMemoryRequest("feature", "Without useful", "Only negative feedback.", null, [], AgentName: "test"),
+            "Only negative feedback",
+            "tenant:actor",
+            CancellationToken.None);
+        var withUseful = await repository.CreateMemoryAsync(
+            repository.ProjectId,
+            new ReportMemoryRequest("feature", "With useful", "Mixed feedback.", null, [], AgentName: "test"),
+            "Mixed feedback",
+            "tenant:actor",
+            CancellationToken.None);
+        repository.FeedbackSummaries[withoutUseful.MemoryId] = new MemoryFeedbackSummary(
+            withoutUseful.MemoryId, 1, 0, 3, 3, 0, 0, 0, true);
+        repository.FeedbackSummaries[withUseful.MemoryId] = new MemoryFeedbackSummary(
+            withUseful.MemoryId, 1, 10, 3, 3, 0, 0, 0, true);
+        var search = new FakeSearchIndex
+        {
+            SearchHits = [new SearchHit(withoutUseful.MemoryId, 1), new SearchHit(withUseful.MemoryId, 1)]
+        };
+        var application = new MemoryApplication(repository, search, new FakeEmbeddingService(), CreateGlobalAdministrators(), NullLogger<MemoryApplication>.Instance);
+
+        var results = await application.SearchAsync(repository.ProjectId, "quality", null, 2, null, "tenant:reader", CancellationToken.None);
+
+        Assert.Equal(withUseful.MemoryId, results[0].Memory.MemoryId);
+        Assert.True(results[0].RankingScore > results[1].RankingScore);
+        Assert.All(results, result => Assert.True(result.RankingScore <= result.Score));
+    }
+
+    [Fact]
+    public async Task Search_DoesNotApplyQuerySpecificIrrelevantFeedbackToGlobalRanking()
+    {
+        var repository = new FakeRepository();
+        var memory = await repository.CreateMemoryAsync(
+            repository.ProjectId,
+            new ReportMemoryRequest("feature", "Contextual", "Relevant for other queries.", null, [], AgentName: "test"),
+            "Relevant for other queries",
+            "tenant:actor",
+            CancellationToken.None);
+        repository.FeedbackSummaries[memory.MemoryId] = new MemoryFeedbackSummary(
+            memory.MemoryId, 1, 0, 100, 0, 0, 100, 0, false);
+        var search = new FakeSearchIndex { SearchHits = [new SearchHit(memory.MemoryId, 1)] };
+        var application = new MemoryApplication(repository, search, new FakeEmbeddingService(), CreateGlobalAdministrators(), NullLogger<MemoryApplication>.Instance);
+
+        var result = Assert.Single(await application.SearchAsync(repository.ProjectId, "context", null, 1, null, "tenant:reader", CancellationToken.None));
+
+        Assert.Equal(result.Score, result.RankingScore);
+    }
+
+    [Fact]
+    public async Task Search_CapsQualityFeedbackPenaltyAtFortyPercent()
+    {
+        var repository = new FakeRepository();
+        var memory = await repository.CreateMemoryAsync(
+            repository.ProjectId,
+            new ReportMemoryRequest("feature", "Poor quality", "Has substantial negative feedback.", null, [], AgentName: "test"),
+            "Has substantial negative feedback",
+            "tenant:actor",
+            CancellationToken.None);
+        repository.FeedbackSummaries[memory.MemoryId] = new MemoryFeedbackSummary(
+            memory.MemoryId, 1, 0, 1000, 1000, 0, 0, 0, true);
+        var search = new FakeSearchIndex { SearchHits = [new SearchHit(memory.MemoryId, 1)] };
+        var application = new MemoryApplication(repository, search, new FakeEmbeddingService(), CreateGlobalAdministrators(), NullLogger<MemoryApplication>.Instance);
+
+        var result = Assert.Single(await application.SearchAsync(repository.ProjectId, "quality", null, 1, null, "tenant:reader", CancellationToken.None));
+
+        Assert.Equal(0.6, result.RankingScore, precision: 10);
+    }
+
+    [Theory]
+    [InlineData(-0.01)]
+    [InlineData(double.NaN)]
+    [InlineData(double.PositiveInfinity)]
+    public async Task Search_RejectsInvalidMinimumScore(double minScore)
+    {
+        var repository = new FakeRepository();
+        var application = new MemoryApplication(repository, new FakeSearchIndex(), new FakeEmbeddingService(), CreateGlobalAdministrators(), NullLogger<MemoryApplication>.Instance);
+
+        var exception = await Assert.ThrowsAsync<DomainException>(() => application.SearchAsync(
+            repository.ProjectId,
+            "search",
+            null,
+            10,
+            minScore,
+            "tenant:reader",
+            CancellationToken.None));
+
+        Assert.Equal("INVALID_MIN_SCORE", exception.Code);
     }
 
     [Fact]
@@ -107,7 +262,7 @@ public sealed class MemoryApplicationTests
         var search = new FakeSearchIndex { SearchHits = [new SearchHit(memory.MemoryId, 0.5)] };
         var application = new MemoryApplication(repository, search, new FakeEmbeddingService(), CreateGlobalAdministrators(), NullLogger<MemoryApplication>.Instance);
 
-        var result = await application.SearchAsync(repository.ProjectId, "search", null, 10, "tenant:reader", CancellationToken.None);
+        var result = await application.SearchAsync(repository.ProjectId, "search", null, 10, null, "tenant:reader", CancellationToken.None);
 
         Assert.Single(result);
         Assert.Equal(memory.MemoryId, result[0].Memory.MemoryId);
@@ -753,6 +908,7 @@ public sealed class MemoryApplicationTests
         public IReadOnlyList<SearchHit> SearchHits { get; init; } = [];
         public int UpsertCallCount { get; private set; }
         public ReadOnlyMemory<float>? LastSearchEmbedding { get; private set; }
+        public int LastSearchLimit { get; private set; }
 
         public Task InitializeAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
@@ -767,6 +923,7 @@ public sealed class MemoryApplicationTests
         public Task<IReadOnlyList<SearchHit>> SearchAsync(Guid projectId, string query, string? type, int limit, ReadOnlyMemory<float>? embedding, CancellationToken cancellationToken)
         {
             LastSearchEmbedding = embedding;
+            LastSearchLimit = limit;
             return Task.FromResult(SearchHits);
         }
     }
@@ -779,6 +936,7 @@ public sealed class MemoryApplicationTests
         private readonly Dictionary<string, string> _roleOverrides = [];
         public Guid ProjectId { get; } = Guid.NewGuid();
         public bool NeedsReview { get; init; }
+        public Dictionary<Guid, MemoryFeedbackSummary> FeedbackSummaries { get; } = [];
         public bool ThrowOnSearchCount { get; init; }
         public IReadOnlyList<ProjectActivitySummary> ActivitySummaries { get; init; } = [];
         public IReadOnlyDictionary<string, string> ActorDisplayNames { get; init; } = new Dictionary<string, string>();
@@ -1135,7 +1293,9 @@ public sealed class MemoryApplicationTests
             Task.FromResult(Summary(memoryId, version, NeedsReview));
 
         public Task<IReadOnlyDictionary<Guid, MemoryFeedbackSummary>> GetCurrentFeedbackSummariesAsync(IReadOnlyList<Guid> memoryIds, CancellationToken cancellationToken) =>
-            Task.FromResult<IReadOnlyDictionary<Guid, MemoryFeedbackSummary>>(memoryIds.ToDictionary(memoryId => memoryId, memoryId => Summary(memoryId, _memories[memoryId].Version, NeedsReview)));
+            Task.FromResult<IReadOnlyDictionary<Guid, MemoryFeedbackSummary>>(memoryIds.ToDictionary(
+                memoryId => memoryId,
+                memoryId => FeedbackSummaries.GetValueOrDefault(memoryId) ?? Summary(memoryId, _memories[memoryId].Version, NeedsReview)));
 
         private static MemoryFeedbackSummary Summary(Guid memoryId, int version, bool needsReview) =>
             new(memoryId, version, 0, needsReview ? 1 : 0, 0, needsReview ? 1 : 0, 0, 0, needsReview);

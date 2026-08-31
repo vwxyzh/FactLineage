@@ -26,14 +26,15 @@ public sealed class MemoryTools(MemoryApplication application, IHttpContextAcces
             cancellationToken);
 
     [McpServerTool(Name = "search_memories")]
-    [Description("Searches current memory versions within one authorized project. Requires reader-or-higher access. Scores are provider-specific relevance signals, not normalized quality ratings; a low score alone must not trigger irrelevant feedback.")]
+    [Description("Searches current memory versions within one authorized project. Requires reader-or-higher access. Results are ordered by rankingScore, which applies a bounded quality-feedback penalty to the provider-specific score. Scores are not normalized quality ratings; a low score alone must not trigger irrelevant feedback.")]
     public Task<IReadOnlyList<MemorySearchResult>> SearchMemoriesAsync(
         [Description("Project identifier.")] Guid projectId,
         [Description("Natural-language search query.")] string query,
         [Description("Optional feature, api, or decision filter.")] string? type = null,
         [Description("Maximum number of results from 1 through 100.")] int limit = 10,
+        [Description("Optional inclusive minimum provider-specific relevance score. Must be non-negative and finite. Scores are not normalized across search strategies.")] double? minScore = null,
         CancellationToken cancellationToken = default) =>
-        application.SearchAsync(projectId, query, type, limit, ActorIdentity.FromClaims(httpContextAccessor.HttpContext?.User), cancellationToken);
+        application.SearchAsync(projectId, query, type, limit, minScore, ActorIdentity.FromClaims(httpContextAccessor.HttpContext?.User), cancellationToken);
 
     [McpServerTool(Name = "find_memories_by_title")]
     [Description("Finds active memories in one authorized project whose trimmed title exactly matches the requested title, ignoring case. Requires reader-or-higher access. Use this before reporting a memory to detect duplicates; an empty result means no exact title match.")]

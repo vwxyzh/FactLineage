@@ -114,6 +114,10 @@ Any authenticated delegated user can create a project from `/projects/`; the cre
 
 Except for `/health`, documentation, and instance discovery, all endpoints require an Entra bearer token. The MCP server exposes `list_projects`, `report_memory`, `find_memories_by_title`, `search_memories`, `get_memory`, `revise_memory`, `delete_memory`, `submit_memory_feedback`, and `get_memory_feedback_summary`. It exposes no access-governance tools.
 
+Memory search accepts `query`, optional `type`, `limit` from 1 through 100, and optional `minScore` in the JSON request body. `minScore` is an inclusive, non-negative, finite threshold applied to the provider-specific scores within the requested Top-K results. Omit it to preserve all returned results; scores are not normalized across search strategies.
+
+Search retrieves up to three times the requested limit as candidates, then applies a bounded quality-feedback penalty and returns the highest `rankingScore` values. `score` remains the original provider relevance signal. `incorrect`, `stale`, and `missing_evidence` lower ranking with different weights, while `useful` feedback reduces the penalty. Query-specific `irrelevant` feedback does not globally lower a memory's rank.
+
 Memory deletion is a soft delete. Only an explicit project owner may delete a memory. Deleted memories are hidden immediately from reads and search hydration, while Azure AI Search document removal runs through the durable indexing worker.
 
 Project deletion is restricted to explicit project administrators. The project is hidden and blocks new writes immediately, its memories enter the durable Search deletion queue, and PostgreSQL hard-deletes the project through cascading relationships only after every Search document has been removed.

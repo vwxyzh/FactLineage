@@ -165,7 +165,7 @@ public sealed record MemoryFeedbackResult(
     DateTimeOffset UpdatedAt,
     MemoryFeedbackSummary Summary);
 
-public sealed record MemorySearchResult(MemoryRecord Memory, double Score, MemoryFeedbackSummary FeedbackSummary);
+public sealed record MemorySearchResult(MemoryRecord Memory, double Score, double RankingScore, MemoryFeedbackSummary FeedbackSummary);
 
 public sealed record MemoryTitleMatch(
     Guid MemoryId,

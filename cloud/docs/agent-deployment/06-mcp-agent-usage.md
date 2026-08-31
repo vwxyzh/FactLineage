@@ -13,7 +13,7 @@ MCP consumes permissions already granted to the authenticated actor. It does not
 | `list_projects` | Discover project IDs | none |
 | `report_memory` | Store immutable memory and search projection | project ID, type, title, summary, details, references, agent display name |
 | `find_memories_by_title` | Find active exact-title matches before reporting | project ID, title |
-| `search_memories` | Hybrid semantic search in one project | project ID, query, optional type, limit |
+| `search_memories` | Hybrid semantic search in one project | project ID, query, optional type, limit, optional minimum score |
 | `get_memory` | Read current memory and references | memory ID |
 | `revise_memory` | Append an immutable version | memory ID, revision |
 | `delete_memory` | Soft-delete an authorized memory | memory ID, optional reason |
@@ -131,9 +131,9 @@ Feedback applies to an immutable version. Use `submit_memory_feedback` with `use
 - `irrelevant`: did not match this search intent; does not prove the memory is wrong.
 - `missing_evidence`: references are absent or insufficient.
 
-Search `score` is a provider-specific relevance signal, not a normalized quality rating. Semantic reranker scores and fallback search scores do not share a reliable threshold. Never submit `irrelevant` only because a score is low. Inspect the result first and use `irrelevant` only when its content does not match the submitted search intent. Do not submit feedback for an unused low-score result.
+Search `score` is a provider-specific relevance signal, not a normalized quality rating. Semantic reranker scores and fallback search scores do not share a reliable threshold. Results are ordered by `rankingScore`, which applies a bounded global penalty for `incorrect`, `stale`, and `missing_evidence`; `useful` feedback reduces that penalty, and query-specific `irrelevant` does not affect it. The optional `minScore` parameter is inclusive and must be non-negative and finite; use it only when the caller has calibrated a threshold for the active search strategy. Never submit `irrelevant` only because a score is low. Inspect the result first and use `irrelevant` only when its content does not match the submitted search intent. Do not submit feedback for an unused low-score result.
 
-`incorrect`, `stale`, and `missing_evidence` contribute to `needsReview`. Comments are suggestions until source verification. Feedback does not edit memory content, delete versions, or change search score. Use HTTP DELETE when the caller must remove its own current feedback.
+`incorrect`, `stale`, and `missing_evidence` contribute to `needsReview`. Comments are suggestions until source verification. Feedback does not edit memory content, delete versions, or change the provider `score`; quality feedback can change result order through `rankingScore`. Use HTTP DELETE when the caller must remove its own current feedback.
 
 ## Upload verification
 

@@ -36,8 +36,24 @@ public sealed class MemoryToolsMetadataTests
             .Description;
 
         Assert.Contains("low score alone must not trigger irrelevant feedback", searchDescription, StringComparison.Ordinal);
+        Assert.Contains("ordered by rankingScore", searchDescription, StringComparison.Ordinal);
+        Assert.Contains("bounded quality-feedback penalty", searchDescription, StringComparison.Ordinal);
         Assert.Contains("never infer irrelevant from a low score alone", reasonDescription, StringComparison.Ordinal);
         Assert.Contains("do not rate an unused low-score result", reasonDescription, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void SearchMinimumScoreDescription_StatesInclusiveProviderSpecificSemantics()
+    {
+        var search = typeof(MemoryTools).GetMethod(nameof(MemoryTools.SearchMemoriesAsync))!;
+        var minScoreDescription = search.GetParameters()
+            .Single(parameter => parameter.Name == "minScore")
+            .GetCustomAttribute<DescriptionAttribute>()!
+            .Description;
+
+        Assert.Contains("inclusive", minScoreDescription, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("provider-specific", minScoreDescription, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("not normalized", minScoreDescription, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]

@@ -94,7 +94,7 @@
       item.querySelector(".memory-type").textContent = memory.type;
       item.querySelector(".memory-version").textContent = `Version ${memory.version}`;
       item.querySelector(".memory-title").textContent = memory.title;
-      item.querySelector(".memory-score").textContent = `Score ${Number(result.score).toFixed(3)}`;
+      item.querySelector(".memory-score").textContent = `Rank ${Number(result.rankingScore).toFixed(3)} · Source ${Number(result.score).toFixed(3)}`;
       item.querySelector(".memory-summary").textContent = memory.summary;
       item.querySelector(".memory-agent").textContent = memory.agentName || memory.createdBy || "Unknown";
       const created = item.querySelector(".memory-created");
