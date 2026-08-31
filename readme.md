@@ -2,6 +2,8 @@
 
 FactLineage is a long-term project memory system for AI agents. It continuously records the features, interfaces, implementation locations, and evolution history of a codebase, enabling agents to quickly restore context across sessions and analyze or modify a project based on traceable facts.
 
+中文文档：[readme.cn.md](readme.cn.md)
+
 The current implementation goal is to complete the core workflow within three days:
 
 - [FactLineage Standalone CLI Architecture](standalone-architecture.md): requires no service deployment and is suitable for local agents and individual developers.

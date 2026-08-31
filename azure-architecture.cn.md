@@ -1,8 +1,8 @@
-# FactLineage Azure 三天 MVP 设计
+# FactLineage Azure Cloud 架构与实现
 
-本文只描述 3 天内可以完成的最小系统。目标是跑通“Agent 写入项目记忆、Agent 查询记忆、返回代码引用”闭环，不提前建设生产级平台能力。
+本文描述 FactLineage Cloud 当前实现：Agent 通过 HTTP 或 MCP 写入和检索项目记忆，Web 用户管理项目权限、搜索记忆并提交反馈。PostgreSQL 是事实来源，Azure AI Search 保存当前版本的可检索投影。
 
-## MVP 范围
+## 当前范围
 
 ### 必须完成
 
@@ -14,17 +14,16 @@
 - 提供 HTTP API 和最小 MCP Server。
 - 部署到一个 Azure 区域，可从本地 Agent 调用。
 
-### 三天内不做
+### 当前不包含
 
 - 自动监听 GitHub 或 Azure DevOps 变更。
 - 自动判断记忆过期、冲突合并和调用链分析。
-- 多租户计费、复杂 RBAC 和管理后台。
-- 消息队列和异步索引管道。
+- 多租户计费和跨租户管理。
 - 私网、WAF、多区域、灾备和自动扩缩容调优。
 - Redis 缓存、对象存储、内容安全扫描和高级审计。
-- 基于反馈的排序、根据投票自动修改记忆或自动删除记忆。
+- 根据投票自动修改或删除记忆。
 
-## 最小 Azure 架构
+## Azure 架构
 
 ```mermaid
 flowchart LR
@@ -36,7 +35,7 @@ flowchart LR
     C -.日志.-> L[Log Analytics]
 ```
 
-整个应用使用一个容器、一个 PostgreSQL 数据库和一个 Azure AI Search 索引。PostgreSQL 是记忆与版本的事实来源，Azure AI Search 只保存当前版本的可检索投影。HTTP API、MCP 工具、参数校验、Embedding 调用和索引同步都在同一个进程中完成。
+整个应用使用一个容器、一个 PostgreSQL 数据库和一个 Azure AI Search 索引。PostgreSQL 是记忆与版本的事实来源，Azure AI Search 只保存当前版本的可检索投影。HTTP API、MCP 工具、参数校验、Embedding 调用和持久化后台索引任务都在同一个进程中完成。
 
 ## 只保留的 Azure 服务
 
@@ -61,7 +60,7 @@ flowchart LR
 | Azure Event Grid | 暂不接收仓库事件 | 开始自动检测代码变更时 |
 | Azure Blob Storage | 小型报告和代码引用直接存 JSONB | 需要保存源码快照或大型附件时 |
 | Azure Managed Redis | 不做缓存 | PostgreSQL 或模型调用成为热点时 |
-| Azure Key Vault | Container Apps Secret | 进入正式生产或需要自动轮换时 |
+| Azure Key Vault | 当前运行时不保存静态云凭据或数据库密码 | 引入必须集中保管和轮换的应用密钥时 |
 | App Configuration | 使用环境变量 | 需要动态配置和 Feature Flag 时 |
 | Content Safety | 限制为可信项目内部使用 | 接收不可信公网内容时 |
 | Private Link / Azure Firewall | 使用服务防火墙和 TLS | 进入企业生产网络时 |
@@ -69,14 +68,14 @@ flowchart LR
 
 ## 应用结构
 
-一个服务包含四个小模块，不拆微服务：
+一个服务包含应用、基础设施、HTTP API 和 MCP 接入层，不拆微服务：
 
 ```text
-aidoc-server
-  api        HTTP 路由、认证和参数校验
-  mcp        MCP 工具定义，直接调用相同业务函数
-  memory     记忆写入、版本读取和项目过滤
-  search     Embedding、Azure AI Search 索引同步和混合查询
+FactLineage.Cloud.Api
+  Api             HTTP 路由、认证和 MCP 工具
+  Application     权限、记忆、反馈和索引编排
+  Domain          请求、响应和领域契约
+  Infrastructure  PostgreSQL、Azure AI Search、Embedding 和后台任务
 ```
 
 HTTP 与 MCP 共用业务层，避免两套实现出现差异。服务保持无状态，所有权威业务数据都在 PostgreSQL 中，Azure AI Search 索引可随时重建。
@@ -180,15 +179,19 @@ PostgreSQL 只建立业务查询需要的索引：
 
 ### MCP 工具
 
-实现七个工具：
+Cloud MCP 当前提供九个工具：
 
-- `create_project`：创建用于限定记忆和查询范围的项目。
-- `list_projects`：列出项目及其标识。
-- `report_memory`：创建或修订功能、接口或决策记忆。
-- `search_memories`：按项目查询相关记忆。
+- `list_projects`：仅列出调用方具有 Reader 或更高权限的项目。
+- `report_memory`：创建记忆。
+- `find_memories_by_title`：按规范化标题检测重复记忆。
+- `search_memories`：按项目查询当前记忆版本。
 - `get_memory`：读取指定记忆的当前版本和引用。
+- `revise_memory`：追加不可变版本。
+- `delete_memory`：软删除记忆。
 - `submit_memory_feedback`：提交或替换调用方对指定版本的反馈。
 - `get_memory_feedback_summary`：读取指定版本的聚合质量信号和复核状态。
+
+项目创建、访问申请、成员管理、项目删除和全量重建索引不作为 MCP 工具暴露。
 
 MCP 工具不接受 actor identity 参数。服务从已验证的 Entra Token 派生调用方身份，避免一个 Agent 代替另一个 Agent 投票。
 
@@ -213,7 +216,7 @@ sequenceDiagram
     C-->>A: 记忆 ID、版本和代码引用
 ```
 
-为了保持实现简单，写入同步生成 Embedding 并更新搜索索引。Azure OpenAI 调用失败时仍保存记忆，并将不含向量的文档写入 Azure AI Search，使其仍可通过关键词查询。Azure AI Search 更新失败时不回滚 PostgreSQL 事务，响应返回 `indexingStatus: pending` 并记录错误。提供一个受 Entra 保护的 `POST /internal/reindex` 接口，从 PostgreSQL 当前版本重建或补齐索引，不引入队列和后台任务。
+写入先将记忆和不可变版本保存到 PostgreSQL，并标记为 `pending`。后台索引服务租用待处理版本，生成 Embedding 并更新 Azure AI Search；失败会记录原因并按计划重试。受 Entra 保护的 `POST /internal/reindex` 接口只负责将当前版本重新排队，仍由后台任务完成重建。
 
 ## 查询流程
 
@@ -231,7 +234,7 @@ sequenceDiagram
 - Semantic Ranker 请求失败时，应用重试不带语义重排的 BM25 与向量混合查询。
 - 不返回 semantic answers，只返回已保存的记忆摘要和代码引用，避免生成未持久化的答案。
 
-三天内不增加自定义模型重排、时间衰减或反馈学习。
+应用在 Azure AI Search 返回的候选集上计算 `rankingScore`。质量反馈只施加有上限的惩罚，不替换 Azure AI Search 的相关度信号。
 
 ## 反馈与质量复核
 
@@ -245,7 +248,7 @@ sequenceDiagram
 
 反馈摘要包含 `usefulCount`、`notUsefulCount`、各原因计数和 `needsReview`。查询和读取记忆时都返回该摘要，使 Agent 将被标记的记忆视为可疑内容，在使用前重新核对证据。
 
-初始排序仍使用 BM25、向量检索、Reciprocal Rank Fusion 和 Semantic Ranker。在反馈量、抗滥用机制、离线评估和版本级质量模型成熟前，不要用投票数乘以排序分数，避免少量反馈隐藏正确的项目事实。
+基础相关度仍来自 BM25、向量检索、Reciprocal Rank Fusion 和 Semantic Ranker。`incorrect`、`stale` 和 `missing_evidence` 对 `rankingScore` 施加不同权重且最高 40% 的惩罚，`useful` 降低惩罚；查询相关的 `irrelevant` 不参与全局惩罚。
 
 ## 最小安全设计
 
@@ -278,50 +281,43 @@ Entra App Registration 为交互式 Agent 暴露 `access_as_user` delegated scop
 | `Cloud__OpenAi__Endpoint` | Azure OpenAI 端点 |
 | `Cloud__OpenAi__EmbeddingDeployment` | Embedding 部署名称 |
 | `Cloud__OpenAi__EmbeddingDimensions` | 与 Search 向量字段一致的维度 |
+| `Cloud__Authorization__GlobalAdministratorActorIds__*` | Global Admin 的稳定 `<tenantId>:<subjectId>` 列表 |
 
-## 三天实施计划
+## 当前实现状态
 
-### 第一天：基础链路
+### 基础链路
 
-- 创建 ACR、PostgreSQL、Azure OpenAI、Azure AI Search 和 Container Apps 环境。
-- 建立项目、记忆和版本表，创建 Azure AI Search 混合向量索引及语义配置。
-- 创建单体服务，实现 `/health`、项目创建和记忆写入。
-- 本地完成数据库集成测试。
+- Bicep 和 `cloud/infra/deploy.ps1` 创建并更新 ACR、PostgreSQL、Azure OpenAI、Azure AI Search、Log Analytics 和 Container Apps。
+- PostgreSQL 保存项目、成员、访问申请、记忆、不可变版本、反馈和索引任务状态。
+- Azure AI Search 提供关键词、向量和语义检索，索引可以从 PostgreSQL 重建。
+- Microsoft Entra 验证入站用户，用户分配托管标识访问所有 Azure 依赖，不保存静态云凭据。
 
-完成标准：可以通过 HTTP 写入一条带代码引用的记忆，并从 PostgreSQL 读回。
+### 检索、MCP 与反馈
 
-### 第二天：检索与 MCP
+- HTTP 与九个 MCP 工具复用同一应用层和项目权限模型。
+- Embedding 或语义排序失败时可降级，后台任务持久化重试索引写入与删除。
+- 搜索结果同时返回 provider `score`、质量调整后的 `rankingScore`、代码引用和反馈摘要。
+- `/memories/` Web 页面支持项目内搜索、结构化详情、版本级质量反馈和撤回个人反馈。
 
-- 接入 Azure OpenAI Embedding。
-- 实现 Azure AI Search 索引同步、关键词与向量混合查询和语义重排。
-- 实现七个 MCP 工具，并复用 HTTP 业务层。
-- 增加 Embedding 失败降级和人工重建索引接口。
-- 实现版本级反馈提交、反馈摘要读取和 `needsReview` 警告，不改变排序。
+### 权限与治理
 
-完成标准：Agent 可以报告一个功能，并通过另一种自然语言表述查到它及其代码引用。
-
-### 第三天：部署与验收
-
-- 构建镜像并推送 ACR，部署到 Container Apps。
-- 配置托管标识、Entra API Application、HTTPS ingress 和数据库防火墙。
-- 增加 Entra 鉴权、结构化日志和最小错误处理。
-- 运行端到端测试，补充调用示例和部署说明。
-
-完成标准：本地 IDE Agent 能调用 Azure 上的 MCP Server；服务重启后记忆不丢失；Azure OpenAI 临时失败时关键词查询仍可用。
+- Reader 可读取、搜索和反馈，Editor 可报告和修订，项目管理员负责成员、访问审批和删除。
+- Global Admin 可查看所有项目概览、添加项目管理员和执行全量重建索引，但没有显式项目角色时不能读取记忆。
+- 项目创建和权限治理由 Web 用户完成；MCP 只使用已授予的项目权限。
 
 ## 验收清单
 
-- [ ] HTTP 和 MCP 使用同一套记忆写入与查询逻辑。
-- [ ] 记忆修订创建新版本，不覆盖历史版本。
-- [ ] 查询严格限定在指定项目中。
-- [ ] 每个查询结果包含 `memoryId`、`version`、`summary` 和 `codeReferences`。
-- [ ] Azure OpenAI 不可用时写入与关键词查询仍能工作。
-- [ ] Azure AI Search 索引可以从 PostgreSQL 当前版本完整重建。
-- [ ] 反馈绑定不可变版本，同一 actor 对同一版本最多只有一个当前反馈。
-- [ ] 负面反馈必须提供结构化原因，且不能修改或删除记忆。
-- [ ] 查询和读取结果返回反馈摘要与 `needsReview`，但不改变排序。
-- [ ] Bearer Token、Access Key、Client Secret 和带凭据的连接字符串不会出现在仓库、镜像或日志中。
-- [ ] Container Apps 中能够查看请求错误和检索耗时。
+- [x] HTTP 和 MCP 使用同一套记忆写入与查询逻辑。
+- [x] 记忆修订创建新版本，不覆盖历史版本。
+- [x] 查询严格限定在指定项目中。
+- [x] 搜索结果包含 `memoryId`、`version`、`summary`、`codeReferences`、`score`、`rankingScore` 和 `feedbackSummary`。
+- [x] Azure OpenAI 不可用时写入仍可持久化，关键词查询可继续工作。
+- [x] Azure AI Search 索引可以从 PostgreSQL 当前版本完整重建。
+- [x] 反馈绑定不可变版本，同一 actor 对同一版本最多只有一个当前反馈。
+- [x] 负面反馈必须提供结构化原因，且不能修改或删除记忆。
+- [x] 查询和读取结果返回反馈摘要与 `needsReview`，质量信号只对 `rankingScore` 施加有上限的调整。
+- [x] Bearer Token、Access Key、Client Secret 和带凭据的连接字符串不会出现在仓库、镜像或日志中。
+- [x] Container Apps 中能够查看应用启动和请求错误日志。
 
 ## 扩展触发条件
 
@@ -329,10 +325,10 @@ Entra App Registration 为交互式 Agent 暴露 `access_as_user` delegated scop
 
 | 观察到的问题 | 下一步 |
 | --- | --- |
-| 写入经常因 Embedding 超时 | 引入 Service Bus 和独立 Worker |
+| 后台索引积压持续增长或重试吞吐不足 | 引入独立 Worker 或 Service Bus |
 | Azure AI Search 查询 P95 或容量接近上限 | 调整 SKU、分区数或副本数 |
 | 需要自动处理提交事件 | 引入 Event Grid 和失效分析任务 |
 | 需要存储大型源码快照 | 引入 Blob Storage |
-| 多团队使用且权限不同 | 接入 Entra ID 和项目级 RBAC |
+| 需要跨租户委派或企业目录组授权 | 扩展当前 Entra 项目 RBAC 模型 |
 | 需要公网生产防护 | 引入 API Management、Front Door 和 WAF |
 | 有明确跨区域 SLA | 设计第二地区和故障转移 |

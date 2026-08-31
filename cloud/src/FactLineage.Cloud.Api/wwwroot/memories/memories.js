@@ -86,6 +86,88 @@
     return `${reference.path}:${reference.startLine}-${reference.endLine}${symbol}`;
   }
 
+  function renderFeedbackSummary(item, summary) {
+    const usefulCount = Number(summary?.usefulCount || 0);
+    const notUsefulCount = Number(summary?.notUsefulCount || 0);
+    const total = usefulCount + notUsefulCount;
+    const state = item.querySelector(".feedback-state");
+    state.textContent = summary?.needsReview ? "Needs review" : total ? "Community feedback" : "No feedback yet";
+    state.classList.toggle("needs-review", summary?.needsReview === true);
+    item.querySelector(".feedback-counts").textContent = total
+      ? `${usefulCount} useful · ${notUsefulCount} not useful`
+      : "";
+  }
+
+  function setFeedbackBusy(item, busy) {
+    for (const control of item.querySelectorAll(".feedback-form button, .feedback-form select, .feedback-form textarea")) {
+      control.disabled = busy;
+    }
+    item.querySelector(".feedback-submit").disabled = busy || !item.querySelector(".feedback-reason").value;
+  }
+
+  async function submitFeedback(item, memory, reason) {
+    const message = item.querySelector(".feedback-message");
+    message.textContent = "";
+    message.classList.remove("error");
+    setFeedbackBusy(item, true);
+    try {
+      const token = await acquireAccessToken();
+      if (!token) return;
+      const sentiment = reason === "useful" ? "useful" : "not_useful";
+      const response = await fetch(`/v1/memories/${encodeURIComponent(memory.memoryId)}/versions/${memory.version}/feedback`, {
+        method: "PUT",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          sentiment,
+          reason,
+          comment: item.querySelector(".feedback-comment").value.trim() || null,
+          searchQuery: elements.query.value.trim() || null
+        })
+      });
+      if (!response.ok) {
+        const problem = await response.json().catch(() => null);
+        throw new Error(problem?.title || `Feedback failed with status ${response.status}.`);
+      }
+      const result = await response.json();
+      renderFeedbackSummary(item, result.summary);
+      item.querySelector(".feedback-reason").value = reason === "useful" ? "" : reason;
+      message.textContent = "Feedback saved.";
+    } catch (error) {
+      message.textContent = error?.message || "Feedback could not be saved.";
+      message.classList.add("error");
+    } finally {
+      setFeedbackBusy(item, false);
+    }
+  }
+
+  async function removeFeedback(item, memory) {
+    const message = item.querySelector(".feedback-message");
+    message.textContent = "";
+    message.classList.remove("error");
+    setFeedbackBusy(item, true);
+    try {
+      const token = await acquireAccessToken();
+      if (!token) return;
+      const response = await fetch(`/v1/memories/${encodeURIComponent(memory.memoryId)}/versions/${memory.version}/feedback`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      if (!response.ok) {
+        const problem = await response.json().catch(() => null);
+        throw new Error(problem?.title || `Feedback removal failed with status ${response.status}.`);
+      }
+      renderFeedbackSummary(item, await response.json());
+      item.querySelector(".feedback-reason").value = "";
+      item.querySelector(".feedback-comment").value = "";
+      message.textContent = "Your feedback was removed.";
+    } catch (error) {
+      message.textContent = error?.message || "Feedback could not be removed.";
+      message.classList.add("error");
+    } finally {
+      setFeedbackBusy(item, false);
+    }
+  }
+
   function renderResults(results) {
     elements.results.replaceChildren();
     for (const result of results) {
@@ -118,6 +200,24 @@
           list.append(entry);
         }
       }
+      const resultItem = item.querySelector(".memory-result");
+      const reason = resultItem.querySelector(".feedback-reason");
+      const message = resultItem.querySelector(".feedback-message");
+      renderFeedbackSummary(resultItem, result.feedbackSummary || memory.feedbackSummary);
+      reason.addEventListener("change", () => {
+        message.textContent = "";
+        message.classList.remove("error");
+        resultItem.querySelector(".feedback-submit").disabled = !reason.value;
+      });
+      resultItem.querySelector(".feedback-useful").addEventListener("click", () => {
+        message.classList.remove("error");
+        submitFeedback(resultItem, memory, "useful");
+      });
+      resultItem.querySelector(".feedback-form").addEventListener("submit", (event) => {
+        event.preventDefault();
+        if (reason.value) submitFeedback(resultItem, memory, reason.value);
+      });
+      resultItem.querySelector(".feedback-remove").addEventListener("click", () => removeFeedback(resultItem, memory));
       elements.results.append(item);
     }
 

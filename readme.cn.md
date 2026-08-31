@@ -2,10 +2,14 @@
 
 FactLineage 是一个面向 AI Agent 的项目长时记忆系统。它持续记录代码库中的功能、接口、实现位置及其演进历史，让 Agent 在跨会话工作时能够快速恢复上下文，并基于可追溯的项目事实进行分析和修改。
 
-当前实现目标是 3 天内完成核心闭环：
+English documentation: [readme.md](readme.md)
 
-- [FactLineage 单机 CLI 架构设计](standalone-architecture.md)：无需部署服务，适合本机 Agent 和个人开发。
-- [FactLineage Azure 三天 MVP 设计](azure-architecture.md)：适合需要远程访问和共享数据的团队。
+仓库包含两套可运行实现：
+
+- [FactLineage 单机 CLI 架构设计](standalone-architecture.md)：使用 .NET、SQLite、Git 检查、FTS5 和可选本地 Embedding，无需部署服务。
+- [FactLineage Azure Cloud 架构与实现](azure-architecture.cn.md)：使用 .NET、PostgreSQL、Azure AI Search、Azure OpenAI、Container Apps 和 Microsoft Entra，适合共享项目记忆。
+- [单机 CLI 使用说明](standalone/README.md)与[命令行参考](command-line-reference.md)。
+- [Cloud 部署与 API 说明](cloud/README.md)及[Agent 入门](cloud/docs/agent-introduction.md)。
 
 ## 目标
 
@@ -42,17 +46,24 @@ FactLineage 是一个面向 AI Agent 的项目长时记忆系统。它持续记�
 
 ### 版本级质量反馈
 
-- 允许经过认证的 Agent 对指定不可变版本标记 `useful` 或 `not_useful`。
+- 允许经过认证的 Agent 或 Web 用户对指定不可变版本标记 `useful` 或 `not_useful`。
 - 负面反馈必须选择 `incorrect`、`stale`、`irrelevant` 或 `missing_evidence`。
 - 同一 actor 对同一版本最多保留一个当前反馈；再次提交替换自己的先前信号。
 - 当前反馈中存在 `incorrect`、`stale` 或 `missing_evidence` 时，将该版本标记为 `needsReview`，但不自动修改或删除记忆。
 - 向后续 Agent 返回聚合计数和原因，使其在使用可疑记忆前重新验证证据。
-- 在反馈量、抗滥用机制和离线评估成熟前，不让反馈直接影响初始检索排序。
+- 使用 `incorrect`、`stale` 和 `missing_evidence` 信号对结果施加有上限的质量惩罚；`useful` 可降低惩罚，查询相关的 `irrelevant` 不影响全局排序。
+
+### Cloud Web 界面
+
+- `/projects/` 提供项目目录、活动统计、访问申请和项目治理入口。
+- `/memories/` 提供项目内记忆搜索、结构化详情、代码引用和版本级反馈。
+- Global Admin 无项目角色时可查看项目概览并添加项目管理员，但读取或修改记忆仍需要显式项目角色。
+- Reader 可检索和反馈，Editor 可报告和修订，项目管理员负责成员、审批和删除操作。
 
 ### Agent 集成
 
 - 提供 HTTP API 和 MCP Server，供不同 Agent 统一读写记忆。
-- 为常见 Agent 工作流提供“报告模块”“查询实现”“查询接口”和“刷新记忆”等工具。
+- Cloud MCP 提供项目列表、报告、按标题查找、搜索、读取、修订、删除和反馈工具；项目创建与权限治理保留在人机 Web 流程中。
 - 支持批量导入代码分析结果及按需加载上下文，控制 Token 消耗。
 - 返回机器可读的结构化结果，避免 Agent 二次解析自然语言文档。
 
@@ -129,7 +140,7 @@ flowchart LR
 
 记忆状态建议使用：`active`、`needs_review`、`stale`、`deprecated` 和 `archived`。
 
-## API 草案
+## 主要 HTTP API
 
 | 操作 | 接口 | 用途 |
 | --- | --- | --- |
@@ -137,12 +148,13 @@ flowchart LR
 | 修订记忆 | `POST /v1/memories/{memoryId}/versions` | 创建不可变的新版本 |
 | 查询记忆 | `POST /v1/projects/{projectId}/search` | 执行自然语言和结构化混合检索 |
 | 获取记忆 | `GET /v1/memories/{memoryId}` | 查看详情、关系和版本 |
-| 标记失效 | `POST /v1/projects/{projectId}/invalidation-jobs` | 根据代码变更检查过期记忆 |
+| 精确标题查找 | `GET /v1/projects/{projectId}/memories/by-title` | 在项目中检测同名记忆 |
+| 删除记忆 | `DELETE /v1/memories/{memoryId}` | 由项目管理员执行软删除 |
 | 提交或替换反馈 | `PUT /v1/memories/{memoryId}/versions/{version}/feedback` | 保存调用方对指定版本的质量信号 |
 | 删除反馈 | `DELETE /v1/memories/{memoryId}/versions/{version}/feedback` | 删除调用方的当前反馈 |
 | 获取反馈摘要 | `GET /v1/memories/{memoryId}/versions/{version}/feedback-summary` | 返回聚合计数、原因和复核状态 |
 
-所有查询结果至少应包含 `memoryId`、`version`、`status`、`score`、`summary`、`codeReferences` 和 `evidence`。
+搜索结果包含 `memoryId`、`version`、`score`、`rankingScore`、`summary`、`codeReferences` 和 `feedbackSummary`。
 
 ## 非功能要求
 
@@ -153,12 +165,9 @@ flowchart LR
 - **可观测性**：记录写入成功率、查询延迟、召回质量、过期率和冲突率。
 - **可扩展性**：代码解析器、Embedding 模型、排序器和存储实现均应可替换。
 
-## 实施阶段
+## 后续演进
 
-1. **MVP**：实现项目隔离、功能与接口记忆写入、关键词检索、版本和代码引用。
-2. **语义检索**：增加向量检索、混合排序、关系浏览及 MCP Server。
-3. **变更感知**：接入仓库事件，实现受影响记忆检测和过期标记。
-4. **质量治理**：增加冲突合并、反馈学习、权限、审计和质量指标。
+项目隔离、不可变版本、代码引用、混合检索、MCP、Cloud RBAC 和版本级反馈均已实现。后续重点包括仓库变更感知、冲突合并、更完整的审计与离线检索质量评估。
 
 ## 设计原则
 

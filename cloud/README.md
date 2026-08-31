@@ -126,7 +126,7 @@ The projects page lists each project's explicit `owner` members as project admin
 
 The `/projects/` registry shows project names and activity statistics. Configured global administrators can view this overview for every project even without a project role. Selecting a project opens `/projects/detail/?id={projectId}`, where repository metadata, project ID, creation time, administrator identities, and copy actions are shown.
 
-The `/memories/` page lets authenticated users search current memory versions within projects where they have reader-or-higher access. Results show the memory summary, type, version, relevance score, provenance, structured details, and code references. Search remains project-scoped and uses the protected `POST /v1/projects/{projectId}/search` endpoint.
+The `/memories/` page lets authenticated users search current memory versions within projects where they have reader-or-higher access. Results show the memory summary, type, version, relevance score, provenance, structured details, code references, aggregate feedback, and review state. Readers can submit useful feedback, choose a structured not-useful reason with optional context, or remove their own current feedback.
 
 Project owners and configured global administrators can add project owners by trusted `<tenantId>:<subjectId>` actor ID from the detail page. Global administrator status also grants read-only project overview access, but memory reads and writes, role management, access-request review, and deletion require the actor's explicit project role. At startup, configured global administrators are inserted as explicit owners only for projects that have no owner. Project-owner removal is serialized under a project lock and is rejected unless at least three owners exist, ensuring every successful removal leaves at least two project owners; the initial one-owner bootstrap state must add administrators before any removal.
 
@@ -136,7 +136,7 @@ The administrator form can search cached `actor_profiles` by display name or act
 
 Memory revision appends an immutable version. An explicit project owner or editor may revise a memory; original reporter identity and global administrator status do not bypass the current project role.
 
-Feedback is scoped to an immutable memory version. Actor identity comes from the validated Entra token, not from tool or request input. Negative reasons `incorrect`, `stale`, and `missing_evidence` set `needsReview`; `irrelevant` records retrieval quality without asserting that the memory is wrong. Feedback does not change search ranking.
+Feedback is scoped to an immutable memory version. Actor identity comes from the validated Entra token, not from tool or request input. Negative reasons `incorrect`, `stale`, and `missing_evidence` set `needsReview`; `irrelevant` records query-specific retrieval quality without asserting that the memory is wrong. Quality feedback contributes to the bounded `rankingScore` adjustment described above.
 
 Full reindex is a global-administrator Web operation. The request durably marks every active current memory version `pending` and returns immediately; the existing background indexing worker performs and retries the rebuild.
 

@@ -2,6 +2,8 @@
 
 This document describes only the smallest system that can be completed within three days. The goal is to complete the core workflow in which an agent writes project memories, queries those memories, and receives code references, without building production-grade platform capabilities prematurely.
 
+中文版本：[azure-architecture.cn.md](azure-architecture.cn.md)
+
 ## MVP Scope
 
 ### Must Deliver
