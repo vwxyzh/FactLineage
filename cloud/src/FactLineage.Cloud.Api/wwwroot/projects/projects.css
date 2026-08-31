@@ -223,7 +223,18 @@ td { font-size: 14px; overflow-wrap: anywhere; }
 .metric-value { color: var(--green-dark); font: 600 16px/1.4 var(--mono); }
 .project-link { display: flex; align-items: center; justify-content: space-between; gap: 16px; color: var(--ink); text-decoration: none; }
 .project-link:hover, .project-link:focus-visible { color: var(--green-dark); }
+.project-link-label { display: flex; min-width: 0; align-items: center; flex-wrap: wrap; gap: 6px 9px; }
 .project-name { min-width: 0; font-weight: 600; }
+.pending-access-badge {
+  flex: 0 0 auto;
+  padding: 3px 6px;
+  border: 1px solid #d66a52;
+  border-radius: 3px;
+  background: #fff2ed;
+  color: #9e3f2d;
+  font: 600 10px/1.2 var(--mono);
+  text-transform: uppercase;
+}
 .project-link-arrow { flex: 0 0 auto; color: var(--green); font: 600 18px/1 var(--mono); }
 .project-no-access { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .project-name-plain { font-weight: 600; }

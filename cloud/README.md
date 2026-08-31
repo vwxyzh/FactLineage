@@ -122,7 +122,7 @@ Memory deletion is a soft delete. Only an explicit project owner may delete a me
 
 Project deletion is restricted to explicit project administrators. The project is hidden and blocks new writes immediately, its memories enter the durable Search deletion queue, and PostgreSQL hard-deletes the project through cascading relationships only after every Search document has been removed.
 
-The projects page lists each project's explicit `owner` members as project administrators. When an administrator loads the page, the service records the display-name claim from that validated Entra token and shows it on later reads. Administrators who have not visited yet fall back to a shortened subject ID. The copy action always copies the complete trusted `<tenantId>:<subjectId>` value, and authorization never relies on the display name.
+The projects page lists each project's explicit `owner` members as project administrators. A project owner sees an owner-only pending access-request count beside the project name and can open the project detail page to review those requests. When an administrator loads the page, the service records the display-name claim from that validated Entra token and shows it on later reads. Administrators who have not visited yet fall back to a shortened subject ID. The copy action always copies the complete trusted `<tenantId>:<subjectId>` value, and authorization never relies on the display name.
 
 The `/projects/` registry shows project names and activity statistics. Configured global administrators can view this overview for every project even without a project role. Selecting a project opens `/projects/detail/?id={projectId}`, where repository metadata, project ID, creation time, administrator identities, and copy actions are shown.
 

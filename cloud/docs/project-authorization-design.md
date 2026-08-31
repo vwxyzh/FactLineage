@@ -390,6 +390,7 @@ Project list and detail pages are visible. Mutation controls are role-aware:
 
 Project detail adds:
 
+- An owner-only pending access-request count in the project registry.
 - Pending access-request queue.
 - Approve as reader/editor and reject actions.
 - Member list with role selector.

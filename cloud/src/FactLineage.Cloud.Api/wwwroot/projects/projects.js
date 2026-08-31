@@ -91,6 +91,14 @@
       if (project.canOpen) {
         row.querySelector(".project-name").textContent = project.name;
         projectLink.href = `/projects/detail/?id=${encodeURIComponent(project.id)}`;
+        if (project.pendingAccessRequestCount > 0) {
+          const badge = row.querySelector(".pending-access-badge");
+          const requestLabel = `${project.pendingAccessRequestCount} pending access ${project.pendingAccessRequestCount === 1 ? "request" : "requests"}`;
+          badge.textContent = `${project.pendingAccessRequestCount} pending`;
+          badge.title = requestLabel;
+          badge.setAttribute("aria-label", requestLabel);
+          badge.hidden = false;
+        }
       }
       if (!project.hasAccess) {
         const requestButton = row.querySelector(".request-access");
@@ -177,6 +185,7 @@
         isGlobalAdministrator: entry.isGlobalAdministrator,
         accessRequestId: entry.accessRequestId,
         accessRequestStatus: entry.accessRequestStatus,
+        pendingAccessRequestCount: entry.role === "owner" ? Number(entry.pendingAccessRequestCount || 0) : 0,
         canOpen: entry.isGlobalAdministrator || Boolean(entry.role),
         canViewOverview,
         hasAccess,

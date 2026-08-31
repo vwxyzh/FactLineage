@@ -246,7 +246,12 @@ public sealed class PostgresMemoryRepository(NpgsqlDataSource dataSource) : IMem
                     FROM project_access_requests ar
                     WHERE ar.project_id = p.id AND ar.actor_id = $1
                     ORDER BY ar.created_at DESC
-                    LIMIT 1)
+                    LIMIT 1),
+                   CASE WHEN pm.role = 'owner' THEN
+                       (SELECT COUNT(*)::int
+                        FROM project_access_requests pending_ar
+                        WHERE pending_ar.project_id = p.id AND pending_ar.status = 'pending')
+                   ELSE 0 END
             FROM projects p
             LEFT JOIN project_members pm ON pm.project_id = p.id AND pm.actor_id = $1
             WHERE p.deletion_requested_at IS NULL
@@ -263,7 +268,8 @@ public sealed class PostgresMemoryRepository(NpgsqlDataSource dataSource) : IMem
                 reader.IsDBNull(2) ? null : reader.GetString(2),
                 isGlobalAdministrator,
                 reader.IsDBNull(3) ? null : reader.GetGuid(3),
-                reader.IsDBNull(4) ? null : reader.GetString(4)));
+                reader.IsDBNull(4) ? null : reader.GetString(4),
+                reader.GetInt32(5)));
         }
 
         return projects;

@@ -37,7 +37,8 @@ public sealed record ProjectDirectoryRecord(
     string? Role,
     bool IsGlobalAdministrator,
     Guid? AccessRequestId,
-    string? AccessRequestStatus);
+    string? AccessRequestStatus,
+    int PendingAccessRequestCount);
 
 public sealed record ProjectAdministrator(
     string ActorId,

@@ -9,6 +9,24 @@ namespace FactLineage.Cloud.Api.Tests;
 public sealed class MemoryApplicationTests
 {
     [Fact]
+    public async Task ListProjectDirectory_ShowsPendingAccessRequestsOnlyToProjectAdministrator()
+    {
+        var repository = new FakeRepository();
+        var application = new MemoryApplication(repository, new FakeSearchIndex(), new FakeEmbeddingService(), CreateGlobalAdministrators(), NullLogger<MemoryApplication>.Instance);
+        await application.CreateProjectAccessRequestAsync(
+            repository.ProjectId,
+            "tenant:member",
+            new CreateProjectAccessRequest("reader"),
+            CancellationToken.None);
+
+        var ownerProject = Assert.Single(await application.ListProjectDirectoryAsync("tenant:owner", CancellationToken.None));
+        var readerProject = Assert.Single(await application.ListProjectDirectoryAsync("tenant:reader", CancellationToken.None));
+
+        Assert.Equal(1, ownerProject.PendingAccessRequestCount);
+        Assert.Equal(0, readerProject.PendingAccessRequestCount);
+    }
+
+    [Fact]
     public async Task CreateProject_ForwardsAuthenticatedActorAsInitialOwner()
     {
         var repository = new FakeRepository();
@@ -1001,7 +1019,10 @@ public sealed class MemoryApplicationTests
                     .OrderByDescending(request => request.CreatedAt)
                     .Select(request => (Guid?)request.Id)
                     .FirstOrDefault();
-                result.Add(new ProjectDirectoryRecord(project.Id, project.Name, role, isGlobalAdministrator, requestId, requestStatus));
+                var pendingAccessRequestCount = role == ProjectRoles.Owner
+                    ? _accessRequests.Values.Count(request => request.ProjectId == project.Id && request.Status == "pending")
+                    : 0;
+                result.Add(new ProjectDirectoryRecord(project.Id, project.Name, role, isGlobalAdministrator, requestId, requestStatus, pendingAccessRequestCount));
             }
             return result;
         }
