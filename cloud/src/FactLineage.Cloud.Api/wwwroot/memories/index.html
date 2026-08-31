@@ -11,7 +11,7 @@
   <link rel="stylesheet" href="/projects/projects.css">
   <link rel="stylesheet" href="/memories/memories.css">
   <script defer src="https://unpkg.com/@azure/msal-browser@5.18.0/lib/msal-browser.min.js" integrity="sha256-/hTqK7iCw5N+UQ0nN2T+4bKHJx6niao5xeVdqex73Ag=" crossorigin="anonymous"></script>
-  <script defer src="/memories/memories.js?v=20260831-feedback-v1"></script>
+  <script defer src="/memories/memories.js?v=20260831-feedback-collapse-v1"></script>
 </head>
 <body>
   <header class="topbar">
@@ -129,11 +129,11 @@
         <h4>Code references</h4>
         <ul></ul>
       </section>
-      <section class="memory-feedback" aria-label="Memory feedback">
-        <div class="feedback-summary">
+      <details class="memory-feedback">
+        <summary class="feedback-summary">
           <span class="feedback-state">No feedback yet</span>
           <span class="feedback-counts"></span>
-        </div>
+        </summary>
         <form class="feedback-form">
           <div class="feedback-actions">
             <button class="button feedback-useful" type="button">Useful</button>
@@ -156,7 +156,7 @@
           </label>
           <p class="feedback-message" role="status" aria-live="polite"></p>
         </form>
-      </section>
+      </details>
     </article>
   </template>
 </body>
