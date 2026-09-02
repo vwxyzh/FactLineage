@@ -20,9 +20,21 @@ MCP consumes permissions already granted to the authenticated actor. It does not
 | `submit_memory_feedback` | Submit or replace the caller's version-level quality signal | memory ID, version, sentiment, reason, optional comment/query |
 | `get_memory_feedback_summary` | Read aggregate reasons and review state | memory ID, version |
 
-## Entra-authenticated local bridge
+## Standard Entra authentication discovery
 
-The server requires a bearer token but does not expose MCP OAuth discovery metadata. A fixed HTTP header expires. The validated VS Code installation uses a stdio bridge that acquires a fresh Azure CLI token on every start.
+The Streamable HTTP endpoint implements MCP OAuth protected-resource discovery:
+
+1. An unauthenticated `/mcp` request returns HTTP 401.
+2. `WWW-Authenticate` includes the RFC 9728 `resource_metadata` URL plus direct Entra `authority`, `authorization_uri`, and `scope` hints.
+3. `GET /.well-known/oauth-protected-resource/mcp` returns the canonical MCP resource, Entra authorization server, delegated scope, and bearer-header method.
+4. The client obtains `api://<client-id>/access_as_user` and retries every MCP request with `Authorization: Bearer <token>`.
+5. The service validates Entra issuer, tenant, audience, signature, lifetime, and the exact `access_as_user` scope.
+
+Entra publishes authorization and token endpoints through tenant OpenID Connect discovery at `https://login.microsoftonline.com/<tenant-id>/v2.0/.well-known/openid-configuration`; its RFC 8414 `oauth-authorization-server` alias is not available. Agency and other Entra-aware clients can use the direct challenge hints or OIDC discovery. The OAuth client still needs a registered client ID and a redirect URI accepted by Entra; tenant consent or preauthorization may be required.
+
+## Entra-authenticated local bridge compatibility
+
+Clients that do not support the HTTP OAuth flow can use a stdio bridge that acquires a fresh Azure CLI token on every start. A fixed HTTP header still expires.
 
 Install a pinned bridge in a Git-ignored directory:
 

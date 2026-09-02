@@ -11,7 +11,7 @@
   <link rel="stylesheet" href="/projects/projects.css">
   <link rel="stylesheet" href="/memories/memories.css">
   <script defer src="https://unpkg.com/@azure/msal-browser@5.18.0/lib/msal-browser.min.js" integrity="sha256-/hTqK7iCw5N+UQ0nN2T+4bKHJx6niao5xeVdqex73Ag=" crossorigin="anonymous"></script>
-  <script defer src="/memories/memories.js?v=20260831-feedback-collapse-v1"></script>
+  <script defer src="/memories/memories.js?v=20260902-search-filters-v1"></script>
 </head>
 <body>
   <header class="topbar">
@@ -74,7 +74,16 @@
           <div class="option-fields">
             <label for="memory-type">
               <span>Type</span>
-              <input id="memory-type" type="text" autocomplete="off" placeholder="Any type">
+              <select id="memory-type">
+                <option value="" selected>Any type</option>
+                <option value="feature">Feature</option>
+                <option value="api">API</option>
+                <option value="decision">Decision</option>
+              </select>
+            </label>
+            <label for="minimum-score">
+              <span>Minimum score</span>
+              <input id="minimum-score" type="number" min="0" step="any" inputmode="decimal" placeholder="No minimum">
             </label>
             <label for="result-limit">
               <span>Result limit</span>

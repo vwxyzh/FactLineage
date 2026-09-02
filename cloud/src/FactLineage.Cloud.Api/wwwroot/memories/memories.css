@@ -39,9 +39,9 @@
 }
 .option-fields {
   display: grid;
-  grid-template-columns: minmax(220px, 1fr) 160px;
+  grid-template-columns: minmax(180px, 1fr) minmax(180px, 1fr) 160px;
   gap: 16px;
-  max-width: 560px;
+  max-width: 760px;
   margin-top: 14px;
 }
 

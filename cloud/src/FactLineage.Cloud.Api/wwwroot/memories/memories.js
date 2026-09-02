@@ -9,6 +9,7 @@
     errorPanel: document.querySelector("#error-panel"),
     form: document.querySelector("#memory-search-form"),
     limit: document.querySelector("#result-limit"),
+    minScore: document.querySelector("#minimum-score"),
     progress: document.querySelector("#search-progress"),
     project: document.querySelector("#project-select"),
     query: document.querySelector("#memory-query"),
@@ -259,6 +260,7 @@
   async function searchMemories() {
     const query = elements.query.value.trim();
     if (!query || !elements.project.value) return;
+    const minScore = elements.minScore.value === "" ? null : Number(elements.minScore.value);
     elements.errorPanel.hidden = true;
     elements.emptyResults.hidden = true;
     elements.resultsTitle.textContent = `Results for “${query}”`;
@@ -272,8 +274,9 @@
         headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
         body: JSON.stringify({
           query,
-          type: elements.type.value.trim() || null,
-          limit: Number(elements.limit.value)
+          type: elements.type.value || null,
+          limit: Number(elements.limit.value),
+          minScore
         })
       });
       if (!response.ok) {

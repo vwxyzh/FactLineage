@@ -39,8 +39,29 @@ builder.Services
 		{
 			ValidAudiences = [cloud.ApiAudience, cloud.ApiAudience.Replace("api://", string.Empty, StringComparison.OrdinalIgnoreCase)]
 		};
+		options.Events = new JwtBearerEvents
+		{
+			OnChallenge = context =>
+			{
+				if (!context.Request.Path.StartsWithSegments("/mcp")) return Task.CompletedTask;
+
+				context.HandleResponse();
+				context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+				context.Response.Headers.WWWAuthenticate = McpOAuthProtectedResourceMetadata.CreateChallenge(
+					cloud,
+					$"https://{context.Request.Host}");
+				return Task.CompletedTask;
+			}
+		};
 	});
-builder.Services.AddAuthorization();
+builder.Services.AddAuthorization(options =>
+{
+	options.AddPolicy("McpAccess", policy =>
+	{
+		policy.RequireAuthenticatedUser();
+		policy.RequireAssertion(context => ActorIdentity.HasScope(context.User, "access_as_user"));
+	});
+});
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddProblemDetails();
 builder.Services.AddExceptionHandler<ApiExceptionHandler>();
@@ -83,9 +104,11 @@ app.MapGet(McpDiscoveryDocument.DiscoveryPath, (HttpRequest request, IOptions<Cl
 	Results.Ok(McpDiscoveryDocument.Create(options.Value, $"https://{request.Host}")));
 app.MapGet(McpDiscoveryDocument.LegacyDiscoveryPath, (HttpRequest request, IOptions<CloudOptions> options) =>
 	Results.Ok(McpDiscoveryDocument.Create(options.Value, $"https://{request.Host}")));
+app.MapGet(McpOAuthProtectedResourceMetadata.MetadataPath, (HttpRequest request, IOptions<CloudOptions> options) =>
+	Results.Ok(McpOAuthProtectedResourceMetadata.Create(options.Value, $"https://{request.Host}")));
 app.MapHealthChecks("/health");
 app.MapFactLineageApi();
-app.MapMcp("/mcp").RequireAuthorization();
+app.MapMcp("/mcp").RequireAuthorization("McpAccess");
 
 app.Run();
 

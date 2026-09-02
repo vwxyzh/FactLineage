@@ -94,6 +94,7 @@ Any authenticated delegated user can create a project from `/projects/`; the cre
 | --- | --- |
 | Browse registered projects | `GET /projects/` |
 | Discover MCP and Entra configuration | `GET /.well-known/factlineage-mcp.json` |
+| Discover OAuth protected-resource metadata | `GET /.well-known/oauth-protected-resource/mcp` |
 | Process health | `GET /health` |
 | Create project | `POST /v1/projects` |
 | List projects | `GET /v1/projects` |
@@ -112,7 +113,7 @@ Any authenticated delegated user can create a project from `/projects/`; the cre
 | Rebuild search index | `POST /internal/reindex` |
 | MCP Streamable HTTP | `/mcp` |
 
-Except for `/health`, documentation, and instance discovery, all endpoints require an Entra bearer token. The MCP server exposes `list_projects`, `report_memory`, `find_memories_by_title`, `search_memories`, `get_memory`, `revise_memory`, `delete_memory`, `submit_memory_feedback`, and `get_memory_feedback_summary`. It exposes no access-governance tools.
+Except for `/health`, documentation, and instance discovery, all endpoints require an Entra bearer token. An unauthenticated `/mcp` request returns HTTP 401 with a `WWW-Authenticate` challenge pointing to RFC 9728 protected-resource metadata and directly advertising the Entra authority and delegated scope. `/mcp` accepts only tokens issued by the configured tenant for the configured API audience with `access_as_user`. The MCP server exposes `list_projects`, `report_memory`, `find_memories_by_title`, `search_memories`, `get_memory`, `revise_memory`, `delete_memory`, `submit_memory_feedback`, and `get_memory_feedback_summary`. It exposes no access-governance tools.
 
 Memory search accepts `query`, optional `type`, `limit` from 1 through 100, and optional `minScore` in the JSON request body. `minScore` is an inclusive, non-negative, finite threshold applied to the provider-specific scores within the requested Top-K results. Omit it to preserve all returned results; scores are not normalized across search strategies.
 

@@ -24,7 +24,7 @@ Project creation, access requests, approvals, role changes, project deletion, an
 
 Tool names shown to an agent may include a sanitized server prefix, for example `mcp_factlineage_cloud_a_list_projects`.
 
-## Why use a local stdio launcher
+## Standard HTTP authentication
 
 FactLineage Cloud exposes Streamable HTTP at:
 
@@ -32,7 +32,18 @@ FactLineage Cloud exposes Streamable HTTP at:
 https://<container-app-fqdn>/mcp
 ```
 
-The endpoint requires an Entra delegated access token. A static `Authorization` header in `.vscode/mcp.json` expires, and the current service does not expose MCP OAuth discovery metadata. The validated configuration therefore uses:
+The endpoint requires an Entra delegated access token and exposes standard MCP OAuth protected-resource metadata. An unauthenticated request receives:
+
+```http
+HTTP/1.1 401 Unauthorized
+WWW-Authenticate: Bearer resource_metadata="https://<container-app-fqdn>/.well-known/oauth-protected-resource/mcp", authority="https://login.microsoftonline.com/<tenant-id>/v2.0", authorization_uri="https://login.microsoftonline.com/<tenant-id>/oauth2/v2.0/authorize", scope="api://<client-id>/access_as_user"
+```
+
+The metadata URL returns `resource`, `authorization_servers`, `scopes_supported`, `bearer_methods_supported`, and documentation fields. Entra-aware MCP clients such as Agency can discover the authority and scope, acquire a token, and retry `/mcp` automatically. Their OAuth client ID and redirect URI must already be accepted by Entra, and tenant policy may require consent or preauthorization.
+
+## Why keep a local stdio launcher
+
+Use the launcher only when the local MCP client does not support this HTTP OAuth flow:
 
 ```mermaid
 flowchart LR
@@ -41,7 +52,7 @@ flowchart LR
     L -->|Bearer token + Streamable HTTP| M[FactLineage Cloud /mcp]
 ```
 
-The token exists only in the launcher's process environment and is removed on exit.
+The token exists only in the launcher's process environment and is removed on exit. Do not configure both automatic HTTP OAuth and the launcher for the same server.
 
 ## Prerequisites
 
@@ -66,7 +77,7 @@ az account show --query '{tenantId:tenantId,user:user.name}' -o json
 
 ## Required local values
 
-The only required deployment-specific input is the FactLineage instance origin or its discovery URL:
+For manual or bridge setup, the only required deployment-specific input is the FactLineage instance origin or its discovery URL:
 
 ```text
 https://<container-app-fqdn>/.well-known/factlineage-mcp.json

@@ -81,4 +81,25 @@ public sealed class ActorIdentityTests
 
         Assert.Equal("tenant:actor", ActorIdentity.FromDelegatedUserClaims(principal));
     }
+
+    [Theory]
+    [InlineData("scp", "openid access_as_user profile")]
+    [InlineData("http://schemas.microsoft.com/identity/claims/scope", "access_as_user")]
+    public void HasScope_AcceptsEntraScopeClaimFormats(string claimType, string claimValue)
+    {
+        var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim(claimType, claimValue)], "test"));
+
+        Assert.True(ActorIdentity.HasScope(principal, "access_as_user"));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("other_scope")]
+    [InlineData("access_as_user_extra")]
+    public void HasScope_RejectsMissingOrDifferentScope(string claimValue)
+    {
+        var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim("scp", claimValue)], "test"));
+
+        Assert.False(ActorIdentity.HasScope(principal, "access_as_user"));
+    }
 }

@@ -72,7 +72,18 @@ Invoke-RestMethod -Method Post `
 
 ## 7. MCP handshake
 
+First POST `initialize` without a token. Require HTTP 401 and a `WWW-Authenticate` Bearer challenge containing `resource_metadata`, `authority`, `authorization_uri`, and the delegated `scope`.
+
+GET the advertised `/.well-known/oauth-protected-resource/mcp` URL. Require:
+
+- `resource` exactly matches the externally visible `/mcp` URL.
+- `authorization_servers` contains the configured tenant v2 authority.
+- `scopes_supported` contains `api://<client-id>/access_as_user`.
+- `bearer_methods_supported` contains `header`.
+
 POST authenticated `initialize` to `/mcp` with Accept `application/json, text/event-stream`. Expected: 200, `text/event-stream`, and `protocolVersion`.
+
+Also present an invalid-audience token and require HTTP 401. Present an authenticated token without `access_as_user` and require HTTP 403.
 
 `tools/list` must contain:
 

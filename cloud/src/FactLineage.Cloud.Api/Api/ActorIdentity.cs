@@ -26,14 +26,19 @@ public static class ActorIdentity
 
     public static string FromDelegatedUserClaims(ClaimsPrincipal? principal)
     {
-        if (string.IsNullOrWhiteSpace(principal?.FindFirst("scp")?.Value)
-            && string.IsNullOrWhiteSpace(principal?.FindFirst("http://schemas.microsoft.com/identity/claims/scope")?.Value))
+        if (!HasScope(principal, "access_as_user"))
         {
-            throw new DomainException("HUMAN_GOVERNANCE_FORBIDDEN", "This governance operation requires a delegated user token and must be completed through the Web UI.");
+            throw new DomainException("HUMAN_GOVERNANCE_FORBIDDEN", "This governance operation requires the delegated access_as_user scope and must be completed through the Web UI.");
         }
 
         return FromClaims(principal);
     }
+
+    public static bool HasScope(ClaimsPrincipal? principal, string requiredScope) =>
+        principal?.Claims
+            .Where(claim => claim.Type is "scp" or "http://schemas.microsoft.com/identity/claims/scope")
+            .SelectMany(claim => claim.Value.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+            .Contains(requiredScope, StringComparer.Ordinal) == true;
 
     private static string? FindFirst(ClaimsPrincipal? principal, IReadOnlyList<string> claimTypes)
     {

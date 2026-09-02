@@ -283,6 +283,8 @@ The semantic contract should remain consistent across both modes even when infra
 
 Cloud callers authenticate with Microsoft Entra. The service accesses PostgreSQL, Search, OpenAI, and ACR through managed identity. Local authentication is disabled for those dependencies.
 
+Streamable HTTP MCP authentication follows the standard challenge flow. An unauthenticated `/mcp` request returns HTTP 401 with `WWW-Authenticate`; its `resource_metadata` points to `/.well-known/oauth-protected-resource/mcp`, which advertises the tenant Entra authority and `api://<client-id>/access_as_user`. Entra-aware clients can acquire a delegated token and retry automatically. The service validates issuer, audience, lifetime, signature, tenant, and scope before MCP dispatch.
+
 The target project RBAC and access-request contract is specified in [Project Authorization and Access Request Design](project-authorization-design.md). Its key boundaries are:
 
 - Project administrators can delete their project and manage project roles.
