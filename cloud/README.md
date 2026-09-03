@@ -152,4 +152,4 @@ az account get-access-token `
 
 The legacy `GET /.well-known/aidoc-mcp.json` route remains available during migration.
 
-For VS Code, set `FACTLINEAGE_CLOUD_MCP_URL` to the deployed `/mcp` URL and `FACTLINEAGE_CLOUD_TOKEN` to that short-lived token before starting the server configured in [.vscode/mcp.json](.vscode/mcp.json).
+For VS Code, prefer the pinned `npx -y mcp-entra-auth-proxy@0.3.0` stdio bridge. Configure `MCP_ENTRA_SERVER_URL`, `MCP_ENTRA_RESOURCE`, and `MCP_ENTRA_TENANT`; the proxy obtains and refreshes Azure CLI tokens without persisting them. See [Configure FactLineage MCP Locally in VS Code](docs/local-vscode-mcp-configuration.md).

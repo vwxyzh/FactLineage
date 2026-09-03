@@ -34,32 +34,17 @@ Entra publishes authorization and token endpoints through tenant OpenID Connect 
 
 ## Entra-authenticated local bridge compatibility
 
-Clients that do not support the HTTP OAuth flow can use a stdio bridge that acquires a fresh Azure CLI token on every start. A fixed HTTP header still expires.
+Clients that do not support the HTTP OAuth flow can use `mcp-entra-auth-proxy` as a stdio bridge. Pin version `0.3.0`; it acquires Azure CLI tokens, keeps them in process memory, refreshes them before expiry, and forwards requests over Streamable HTTP.
 
-Install a pinned bridge in a Git-ignored directory:
+Register `npx -y mcp-entra-auth-proxy@0.3.0` with these environment variables:
 
-```powershell
-npm install `
-  --prefix .local/factlineage-cloud/mcp-client `
-  --save-exact `
-  mcp-remote@0.1.38
-```
+- `MCP_ENTRA_SERVER_URL=https://<container-app-fqdn>/mcp`
+- `MCP_ENTRA_RESOURCE=api://<client-id>`
+- `MCP_ENTRA_TENANT=<tenant-id>`
 
-The launcher must:
+The API App Registration must preauthorize Microsoft Azure CLI client ID `04b07795-8ddb-461a-bbee-02f9e1bf7b46` for `access_as_user`. Version `0.3.0` reads its proxy configuration from environment variables; `--resource` is used internally by its Azure CLI call and is not a proxy CLI option. Never write tokens to `mcp.json`, `.env`, logs, or shell history.
 
-1. Request `api://<client-id>/access_as_user` using `az account get-access-token`.
-2. Keep the token only in a child-process environment variable.
-3. Start `mcp-remote` with `--transport http-only`.
-4. Send `Authorization: Bearer <token>` via environment-expanded header.
-5. Remove the environment variable on exit.
-
-Never write tokens to `mcp.json`, `.env`, logs, or shell history.
-
-Register the launcher in the VS Code user profile with `code --add-mcp`. The stdio command should run:
-
-```text
-pwsh -NoProfile -File <absolute-path-to-start-mcp.ps1>
-```
+Use the repository-local PowerShell launcher with pinned `mcp-remote` only as a fallback. Plain `mcp-remote` OAuth fails against Entra because Entra does not expose dynamic client registration.
 
 Do not edit undocumented VS Code profile storage directly.
 
@@ -71,7 +56,7 @@ Use a persistent process; a one-shot pipeline may close stdin before the proxy r
 2. `notifications/initialized`.
 3. `tools/list`.
 
-Require server `FactLineage.Cloud.Api` and all nine tools.
+Require local server `mcp-entra-auth-proxy` and all nine forwarded FactLineage tools. Then call `list_projects` to prove authenticated business forwarding.
 
 ## Project bootstrap
 
