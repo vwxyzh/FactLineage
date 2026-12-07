@@ -3,6 +3,7 @@ using FactLineage.Cloud.Api.Configuration;
 using FactLineage.Cloud.Api.Domain;
 using Azure;
 using Azure.Core;
+using Azure.Core.Pipeline;
 using Azure.Search.Documents;
 using Azure.Search.Documents.Indexes;
 using Azure.Search.Documents.Indexes.Models;
@@ -22,10 +23,17 @@ public sealed class AzureSearchMemoryIndex : IMemorySearchIndex
     private readonly int _embeddingDimensions;
 
     public AzureSearchMemoryIndex(TokenCredential credential, IOptions<CloudOptions> options)
+        : this(credential, options, null)
+    {
+    }
+
+    internal AzureSearchMemoryIndex(TokenCredential credential, IOptions<CloudOptions> options, HttpPipelineTransport? transport)
     {
         _options = options.Value.Search;
         _embeddingDimensions = options.Value.OpenAi.EmbeddingDimensions;
-        var clientOptions = new SearchClientOptions(SearchClientOptions.ServiceVersion.V2025_09_01);
+        // The SDK serializes fields introduced in the 2026-10-01 Search API.
+        var clientOptions = new SearchClientOptions(SearchClientOptions.ServiceVersion.V2026_10_01);
+        if (transport is not null) clientOptions.Transport = transport;
         _indexClient = new SearchIndexClient(new Uri(_options.Endpoint), credential, clientOptions);
         _searchClient = _indexClient.GetSearchClient(_options.IndexName);
     }

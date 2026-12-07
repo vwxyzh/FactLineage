@@ -52,7 +52,7 @@ Call `GET /v1/memories/00000000-0000-0000-0000-000000000000`. Expected: authenti
 Acquire an Entra token for `https://search.azure.com`, then GET:
 
 ```text
-https://<search>.search.windows.net/indexes/<index>?api-version=2025-09-01
+https://<search>.search.windows.net/indexes/<index>?api-version=2026-10-01
 ```
 
 Require eight fields, one semantic configuration, and one vector profile. Never use a Search admin key.

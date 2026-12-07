@@ -64,6 +64,7 @@ az acr task logs --registry <acr> --run-id $runId --only-show-errors
 | Symptom | Cause | Recovery |
 | --- | --- | --- |
 | Deployment succeeds but behavior is old | Mutable image tag reused | Build with new tag; verify active template image and revision |
+| Search index initialization rejects `permissionFilter` | The SDK serializes this field for an older Search API version | Use `2026-10-01` or later and verify the service supports it |
 | Startup dependency 403 | RBAC missing or propagating | Verify role at exact resource scope, wait, restart/redeploy; never add key fallback |
 | `libgssapi_krb5.so.2` warning | Optional Kerberos library absent | Ignore if token-based PostgreSQL initialization and queries succeed |
 | Ephemeral Data Protection warning | Keys not persisted in container | Non-blocking for bearer-only API; reassess if cookies/protected state are added |
