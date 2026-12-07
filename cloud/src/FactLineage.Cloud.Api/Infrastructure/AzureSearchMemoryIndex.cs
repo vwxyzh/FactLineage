@@ -25,7 +25,8 @@ public sealed class AzureSearchMemoryIndex : IMemorySearchIndex
     {
         _options = options.Value.Search;
         _embeddingDimensions = options.Value.OpenAi.EmbeddingDimensions;
-        _indexClient = new SearchIndexClient(new Uri(_options.Endpoint), credential);
+        var clientOptions = new SearchClientOptions(SearchClientOptions.ServiceVersion.V2025_09_01);
+        _indexClient = new SearchIndexClient(new Uri(_options.Endpoint), credential, clientOptions);
         _searchClient = _indexClient.GetSearchClient(_options.IndexName);
     }
 
